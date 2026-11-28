@@ -1,4 +1,5 @@
 import type { LearnedFact } from '../cognition/types.ts';
+import type { RainSwap } from '../persistence/types.ts';
 import type { AnimalChange } from '../sim/types.ts';
 import { SAY_MAX_LENGTH, type ClientMessage, type ServerMessage } from '../../shared/protocol.ts';
 import {
@@ -78,10 +79,14 @@ export interface PlayerWorldSave {
   letters: Letter[];
   notices: Notice[];
   keep: KeepEntry[];
+  /** Absent in older saves. */
+  rainSwaps?: RainSwap[];
 }
 
-/** Snapshot part owned by WP8: the save minus transient profiles and the Keep (fetched with keep.open). */
-export type PlayerWorldSnapshot = Omit<PlayerWorldSave, 'strangers' | 'keep'> & { keepSize: number };
+/** Snapshot part owned by WP8: the save minus transient profiles, rain swaps and the Keep (fetched with keep.open). */
+export type PlayerWorldSnapshot = Omit<PlayerWorldSave, 'strangers' | 'keep' | 'rainSwaps'> & {
+  keepSize: number;
+};
 
 export interface CreatePlayerWorldOptions {
   host: PlayerHost;
@@ -170,7 +175,7 @@ export class PlayerWorld implements PlayerService {
       { caw: () => this.ctx.host.caw?.('letter') },
       { letters: restore.letters, notices: restore.notices, keep: restore.keep },
     );
-    this.weatherCtl = new WeatherController(this.ctx, this.log, restore.weather);
+    this.weatherCtl = new WeatherController(this.ctx, this.log, restore.weather, restore.rainSwaps);
     this.items = new ItemField(this.ctx, restore.items);
     const transients = restore.strangers ?? [];
     this.strangers = new Strangers(
@@ -464,6 +469,7 @@ export class PlayerWorld implements PlayerService {
       visitors: [...this.visitors.visitors()],
       houseVisits: [...this.houseVisits.visits()],
       ...this.post.serialize(),
+      ...(this.weatherCtl.savedSwaps().length > 0 ? { rainSwaps: this.weatherCtl.savedSwaps() } : {}),
     });
   }
 
