@@ -138,12 +138,13 @@ describe('event influence: a real, attendable player-hosted event', () => {
     pw.update(1);
     expect(outcomes(service)).toMatchObject({ status: 'happening', attended: ['ada'] });
 
-    // Ben arrives later; Ada leaves but is still counted as having been there.
+    // While it runs, attended is who is there now: Ben arrives, Ada leaves.
     ben.pos = { x: square.area.x + 1, y: square.area.y + 1 };
     ada.pos = { x: 1, y: 1 };
     pw.update(1);
-    expect(outcomes(service).attended).toEqual(['ada', 'ben']);
+    expect(outcomes(service).attended).toEqual(['ben']);
 
+    // At the end it is the event's own record (present for at least half the event).
     host.time = ev.end;
     ev.status = 'done';
     ev.attendees = ['ben'];
@@ -151,11 +152,48 @@ describe('event influence: a real, attendable player-hosted event', () => {
     expect(outcomes(service)).toEqual({
       accepted: ['ada', 'ben'],
       declined: ['cy'],
-      attended: ['ada', 'ben'],
+      attended: ['ben'],
       status: 'done',
     });
-    // The player standing at the event is not an attendee.
-    expect(outcomes(service).attended).not.toContain(PLAYER_ID);
+  });
+
+  it('a passer-by, a visitor or a decliner seen at the place is not an attendee once the event is done', () => {
+    const { host, pw, service } = world();
+    host.add(profile('vic', 'Vic', 'hotel', { transient: true }), villager('vic', { x: 1, y: 3 }));
+    service.apply(event());
+    const ev = host.events[0]!;
+    ev.accepted.push('ada');
+    ev.declined.push('cy');
+    host.time = ev.start;
+    ev.status = 'happening';
+    const square = host.map.locations.find((l) => l.id === 'square')!;
+    for (const s of host.states) s.pos = { ...square.entry };
+    pw.update(1);
+    expect(outcomes(service).attended).toEqual(['ada', 'ben', 'cy', 'vic']);
+    for (const s of host.states) if (s.id !== 'ada') s.pos = { x: 1, y: 1 };
+    pw.update(1);
+    expect(outcomes(service).attended).toEqual(['ada']);
+
+    host.time = ev.end;
+    ev.status = 'done';
+    ev.attendees = ['ada'];
+    pw.update(1);
+    expect(outcomes(service).attended).toEqual(['ada']);
+    // Tracking stopped: later movement changes nothing.
+    for (const s of host.states) s.pos = { ...square.entry };
+    pw.update(1);
+    expect(outcomes(service).attended).toEqual(['ada']);
+  });
+
+  it('the player is never listed, even if the engine record had them', () => {
+    const { host, pw, service } = world();
+    service.apply(event());
+    const ev = host.events[0]!;
+    host.time = ev.end;
+    ev.status = 'done';
+    ev.attendees = [PLAYER_ID, 'ben'];
+    pw.update(1);
+    expect(outcomes(service).attended).toEqual(['ben']);
   });
 
   it('a cancelled event ends tracking with status cancelled', () => {

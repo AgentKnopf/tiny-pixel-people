@@ -194,7 +194,10 @@ export interface EventDeps {
 
 export interface EventInfluence {
   handler: InfluenceHandler<'event'>;
-  /** Copy decisions, presence and status of tracked events into their outcomes (every sim step). */
+  /**
+   * Copy decisions, status and attendance of tracked events into their outcomes (every sim step):
+   * `attended` is who is at the event while it runs, and the event's `attendees` once it is done.
+   */
   sync(): void;
 }
 
@@ -309,14 +312,13 @@ export function eventInfluence(deps: EventDeps): EventInfluence {
           o.accepted = [...ev.accepted];
           o.declined = [...ev.declined];
           o.status = ev.status;
-          const there = loc
-            ? deps
-                .villagers()
-                .filter((v) => v.state.status !== 'sleeping' && isAt(loc, v.state.pos))
-                .map((v) => v.state.id)
-            : [];
-          for (const v of [...there, ...(ev.status === 'done' ? ev.attendees : [])])
-            if (v !== PLAYER_ID && !o.attended.includes(v)) o.attended.push(v);
+          // Live presence while it runs; once done, the engine's record (present for half the event).
+          if (loc)
+            o.attended = deps
+              .villagers()
+              .filter((v) => v.state.status !== 'sleeping' && isAt(loc, v.state.pos))
+              .map((v) => v.state.id);
+          else if (ev.status === 'done') o.attended = ev.attendees.filter((v) => v !== PLAYER_ID);
         });
         if (!OPEN_STATUSES.includes(ev.status)) tracked.delete(ev.id);
       }

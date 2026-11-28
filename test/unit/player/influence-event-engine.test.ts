@@ -126,12 +126,12 @@ describe('AC7: invitees decide through event.decide and attend', () => {
     expect(outcomes().declined).toEqual(event().declined);
   });
 
-  it('attended lists who was there from the start, and the event ends done', () => {
+  it('attended lists who was there from the start, and at the end is the event record', () => {
     expect(atStart!.status).toBe('happening');
     expect(atStart!.attended.length).toBeGreaterThanOrEqual(1);
     expect(outcomes().status).toBe('done');
-    for (const id of atStart!.attended) expect(outcomes().attended).toContain(id);
-    for (const id of event().attendees) expect(outcomes().attended).toContain(id);
+    expect(event().attendees.length).toBeGreaterThanOrEqual(1);
+    expect(outcomes().attended).toEqual(event().attendees);
     // The notice came down when the event ended.
     expect(engine.playerWorld.post.notices().some((n) => n.eventId === event().id)).toBe(false);
   });
