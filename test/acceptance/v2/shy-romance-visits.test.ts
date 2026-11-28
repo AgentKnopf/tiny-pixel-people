@@ -35,8 +35,11 @@ interface Week {
   visited: Set<number>;
 }
 
+const VISIT = 'drop by the post office';
+
+// Only the inserted visit counts: an errand that happens to be at the post office must not hide a broken insertion.
 const visitPlanned = (v: VillagerState, day: number) =>
-  v.plan?.day === day && v.plan.blocks.some((b) => b.locationId === POST_OFFICE);
+  v.plan?.day === day && v.plan.blocks.some((b) => b.locationId === POST_OFFICE && b.activity === VISIT);
 
 async function week(seed: number): Promise<Week> {
   const w = await createTestWorld({ villagers: 12, seed, startAt: '06:00' });

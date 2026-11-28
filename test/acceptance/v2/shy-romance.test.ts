@@ -89,7 +89,12 @@ describe.skipIf(!readyV2(...F))(`AC25: Laude and Franzi's shy crush${waitingForV
       await world.advanceTo(at(DAYS, '06:00'), {
         onStep: ({ time, snapshot }) => {
           const plan = snapshot().villagers.find((v) => v.id === FRANZI)?.plan;
-          if (plan?.day === dayOf(time) && plan.blocks.some((b) => b.locationId === 'post_office'))
+          if (
+            plan?.day === dayOf(time) &&
+            plan.blocks.some(
+              (b) => b.locationId === 'post_office' && b.activity === 'drop by the post office',
+            )
+          )
             franziVisitPlanned.add(dayOf(time));
         },
       });
