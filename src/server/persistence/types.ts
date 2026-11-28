@@ -10,6 +10,7 @@ import type {
   HouseVisit,
   KeepEntry,
   Letter,
+  LocationId,
   Notice,
   Romance,
   TrainState,
@@ -21,6 +22,7 @@ import type {
   PlayerState,
   Rumor,
   VillageEvent,
+  VillagerId,
   VillagerProfile,
   VillagerState,
   Weather,
@@ -66,6 +68,19 @@ export interface SaveData {
   observer?: ObserverSaveData;
   /** Influence API day counter and log (specs/influence-api-v2.md §7). */
   influence?: InfluenceSaveData;
+  /** Plan blocks the current rain moved indoors; absent in older saves and when it is not raining. */
+  rainSwaps?: RainSwap[];
+}
+
+/** One outdoor plan block the rain moved indoors; the rain's end moves it back (spec §7.13). */
+export interface RainSwap {
+  villagerId: VillagerId;
+  /** Plan day (`dayOf`). */
+  day: number;
+  /** Block start, minute of day. */
+  start: number;
+  original: LocationId;
+  swapped: LocationId;
 }
 
 export interface TownLogEntry {

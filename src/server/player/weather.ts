@@ -9,6 +9,7 @@ import type {
   Weather,
   WorldEvent,
 } from '../../shared/types.ts';
+import type { RainSwap } from '../persistence/types.ts';
 import type { Ctx } from './context.ts';
 import { distance } from './geometry.ts';
 import type { WorldEventLog } from './world-event-log.ts';
@@ -17,14 +18,6 @@ export const RAIN_MIN_MINUTES = 60;
 export const RAIN_MAX_MINUTES = 180;
 /** Chance per daytime game hour that rain starts on its own (`world.randomWeather`). */
 export const RANDOM_RAIN_CHANCE = 0.06;
-
-interface Swap {
-  villagerId: VillagerId;
-  day: number;
-  start: number;
-  original: LocationId;
-  swapped: LocationId;
-}
 
 /** Follows one rain: blocks it moved indoors and when it stopped. */
 export interface RainWatcher {
@@ -35,7 +28,7 @@ export interface RainWatcher {
 /** Weather and the rain plan swap (spec §7.13): outdoor blocks move indoors until the rain stops. */
 export class WeatherController {
   weather: Weather;
-  private swaps: Swap[] = [];
+  private swaps: RainSwap[];
   private watchers: { rainId: string; watcher: RainWatcher }[] = [];
   private lastHour: number;
 
@@ -43,10 +36,18 @@ export class WeatherController {
     private readonly ctx: Ctx,
     private readonly log: WorldEventLog,
     restored?: Weather,
+    restoredSwaps?: readonly RainSwap[],
   ) {
     const now = ctx.host.now();
     this.weather = restored ? { ...restored } : { state: 'clear', since: now, until: null };
+    // Only the current rain's swaps matter; without them a reload could never move blocks back.
+    this.swaps = this.raining ? (restoredSwaps ?? []).filter(isRainSwap).map((s) => ({ ...s })) : [];
     this.lastHour = Math.floor(now / 60);
+  }
+
+  /** Blocks the current rain moved indoors, for the save. */
+  savedSwaps(): RainSwap[] {
+    return this.swaps.map((s) => ({ ...s }));
   }
 
   get raining(): boolean {
@@ -145,7 +146,7 @@ export class WeatherController {
 
   private restoreSwaps(): void {
     const mod = minuteOfDay(this.ctx.host.now());
-    const byVillager = new Map<VillagerId, Swap[]>();
+    const byVillager = new Map<VillagerId, RainSwap[]>();
     for (const s of this.swaps) byVillager.set(s.villagerId, [...(byVillager.get(s.villagerId) ?? []), s]);
     for (const [id, swaps] of byVillager) {
       const v = this.ctx.villager(id);
@@ -178,4 +179,16 @@ export class WeatherController {
     }
     return best?.id ?? null;
   }
+}
+
+function isRainSwap(s: unknown): s is RainSwap {
+  if (!s || typeof s !== 'object') return false;
+  const r = s as Record<string, unknown>;
+  return (
+    typeof r.villagerId === 'string' &&
+    Number.isInteger(r.day) &&
+    typeof r.start === 'number' &&
+    typeof r.original === 'string' &&
+    typeof r.swapped === 'string'
+  );
 }
