@@ -101,6 +101,43 @@ describe('rain swaps in the save', () => {
     dry.weather = { state: 'clear', since: 0, until: null };
     expect(setup({ restore: dry }).pw.serialize().rainSwaps ?? []).toEqual([]);
   });
+
+  it.each([{}, 'swaps', 42, null, true])('a rain save whose rainSwaps is %j loads with no swaps', (value) => {
+    const { save } = reloadMidRain();
+    const bad = { ...structuredClone(save), rainSwaps: value as never };
+    let world: ReturnType<typeof setup> | undefined;
+    expect(() => (world = setup({ restore: bad }))).not.toThrow();
+    expect(world!.pw.weather.state).toBe('rain');
+    expect(world!.pw.serialize().rainSwaps ?? []).toEqual([]);
+  });
+
+  it('valid entries next to malformed ones survive the load and still move back', () => {
+    const { a, save } = reloadMidRain();
+    const valid = save.rainSwaps ?? [];
+    const bad = structuredClone(save);
+    bad.rainSwaps = [
+      { villagerId: 'ada' } as never,
+      null as never,
+      'x' as never,
+      { ...valid[0]!, day: 'today' } as never,
+      ...valid,
+    ];
+    const c = setup({ restore: bad });
+    c.host.time = a.host.time;
+    c.host.states.find((v) => v.id === 'ada')!.plan = structuredClone(
+      a.host.states.find((v) => v.id === 'ada')!.plan,
+    );
+    expect(c.pw.serialize().rainSwaps).toEqual(valid);
+    c.pw.weatherCtl.stopRain();
+    expect(blocksOf(c.host, 'ada')).toEqual(ORIGINAL);
+  });
+
+  it('drops a swap whose outdoor place is no longer on the map', () => {
+    const { save } = reloadMidRain();
+    const gone = structuredClone(save);
+    gone.rainSwaps = [{ ...gone.rainSwaps![0]!, original: 'demolished_park' }, gone.rainSwaps![1]!];
+    expect(setup({ restore: gone }).pw.serialize().rainSwaps).toEqual([save.rainSwaps![1]]);
+  });
 });
 
 describe('rain swaps through the engine save', () => {
