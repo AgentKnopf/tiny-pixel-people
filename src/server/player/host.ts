@@ -72,8 +72,11 @@ export interface PlayerHost {
   spawnVillager(profile: VillagerProfile, at: Point): void;
   /** Remove a transient villager (it may walk off first); broadcasts `villagers.changed`. */
   removeVillager(id: VillagerId): void;
-  /** Optional LLM queue for `stranger.create` and `visitor.create`. */
-  readonly llm?: LlmQueue;
+  /**
+   * Optional LLM queue for `stranger.create` and `visitor.create`. `maxQueued` (the engine's
+   * PriorityLlmQueue has it) lets the event influence check that every invitee's decision fits.
+   */
+  readonly llm?: LlmQueue & { readonly maxQueued?: number };
 
   // ---------- v2 (optional until the engine wires them) ----------
 

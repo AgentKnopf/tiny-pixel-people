@@ -2,6 +2,7 @@ import type { LearnedFact } from '../cognition/types.ts';
 import type { RainSwap } from '../persistence/types.ts';
 import type { AnimalChange } from '../sim/types.ts';
 import { SAY_MAX_LENGTH, type ClientMessage, type ServerMessage } from '../../shared/protocol.ts';
+import { parseClock } from '../../shared/time.ts';
 import {
   PLAYER_HOME_ID,
   PLAYER_ID,
@@ -23,6 +24,7 @@ import {
   type PlayerState,
   type Point,
   type Rumor,
+  type VillageEvent,
   type VillagerId,
   type VillagerProfile,
   type VillagerState,
@@ -37,8 +39,11 @@ import { Economy } from './economy.ts';
 import { Farm, isOpen, nearLocation } from './farm-economy.ts';
 import { Hotel } from './hotel.ts';
 import {
+  eventInfluence,
   rumourInfluence,
   weatherInfluence,
+  type EventDraft,
+  type EventInfluence,
   type InfluenceRegistry,
   type RumourInfluence,
 } from './influence.ts';
@@ -154,6 +159,7 @@ export class PlayerWorld implements PlayerService {
   private readonly log: WorldEventLog;
   private readonly player: PlayerState;
   private rumourInfluence?: RumourInfluence;
+  private eventInfluence?: EventInfluence;
 
   constructor(opts: CreatePlayerWorldOptions) {
     const { host, config, restore = {} } = opts;
@@ -228,8 +234,9 @@ export class PlayerWorld implements PlayerService {
   }
 
   /**
-   * Register the influence endpoints this world owns (weather, rumour). Call after construction
-   * so `resume` finds the restored weather and rumours (spec v2 influence §4.1, §4.5).
+   * Register the influence endpoints this world owns (weather, rumour, event). Call after
+   * construction so `resume` finds the restored weather, rumours and events (spec v2 influence
+   * §4.1, §4.3, §4.5).
    */
   registerInfluence(registry: InfluenceRegistry): void {
     this.rumourInfluence = rumourInfluence({
@@ -249,6 +256,42 @@ export class PlayerWorld implements PlayerService {
         (id, update) => registry.updateOutcomes('weather', id, update),
       ),
     );
+    this.eventInfluence = eventInfluence({
+      now: () => this.ctx.host.now(),
+      location: (id) => this.ctx.location(id),
+      zoo: () => ({ open: parseClock(this.ctx.zoo.openTime), close: parseClock(this.ctx.zoo.closeTime) }),
+      villagers: () =>
+        this.ctx.host.villagers().flatMap((state) => {
+          const profile = this.ctx.host.profile(state.id);
+          return profile ? [{ state, profile }] : [];
+        }),
+      events: () => this.ctx.host.villageEvents(),
+      playerName: () => this.player.name,
+      board: () =>
+        this.ctx.post.enabled ? { notices: this.post.notices().length, max: this.ctx.post.maxNotices } : null,
+      queueRoom: () => {
+        const q = this.ctx.host.llm;
+        return q?.maxQueued === undefined ? null : q.maxQueued - q.stats().queued;
+      },
+      host: (draft) => this.hostInfluenceEvent(draft),
+      update: (id, update) => registry.updateOutcomes('event', id, update),
+    });
+    registry.register('event', this.eventInfluence.handler);
+  }
+
+  private hostInfluenceEvent(draft: EventDraft): string {
+    const now = this.ctx.host.now();
+    const event: VillageEvent = {
+      id: this.ctx.id('event'),
+      ...draft,
+      accepted: [],
+      declined: [],
+      attendees: [],
+      status: 'scheduled',
+    };
+    this.ctx.host.addVillageEvent(event);
+    this.post.postEventNotice(event, now);
+    return event.id;
   }
 
   // ---------- engine loop ----------
@@ -270,6 +313,7 @@ export class PlayerWorld implements PlayerService {
     this.visitors.update(now);
     if (this.houseVisits.update(dt, now)) this.broadcastPlayer();
     this.post.update(now);
+    this.eventInfluence?.sync();
     for (const letter of this.post.readAtHome(now)) this.ctx.host.letterRead?.(letter.to, letter);
   }
 
