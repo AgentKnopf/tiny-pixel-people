@@ -105,3 +105,29 @@ describe('cognition ADDRESSES agrees with the sim restore words', () => {
       });
   });
 });
+
+describe('every override activity refills its own need', () => {
+  const at = (id: string) => loc(id);
+  it.each([
+    ['energy', 'take a nap', 'house_01'],
+    ['energy', 'take a nap at home', 'house_01'],
+    ['hunger', 'grab a bite to eat', 'bakery'],
+    ['hunger', 'grab a bite at the café', 'bakery'],
+    ['hunger', 'grab a bite at the burger joint', 'burger_joint'],
+    ['hunger', 'grab a bite to eat at the bakery', 'bakery'],
+    ['hunger', 'grab an ice cream snack', 'square'],
+    ['hunger', 'eat a snack at home', 'house_01'],
+    ['social', 'look for someone to chat with', 'square'],
+    ['fun', 'stroll and play in the park', 'park'],
+  ] as const)('%s: "%s"', (need, activity, where) => {
+    expect(addresses(need, activity, at(where))).toBe(true);
+    const n = { hunger: 15, energy: 15, social: 15, fun: 15 };
+    updateNeeds(n, { status: 'acting', activity, location: at(where) }, 60, decay);
+    expect(n[need]).toBeGreaterThan(15);
+  });
+
+  it('bake-off still counts for social and fun', () => {
+    expect(addresses('social', 'the great bake-off', null)).toBe(true);
+    expect(addresses('fun', 'the great bake-off', null)).toBe(true);
+  });
+});

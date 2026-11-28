@@ -2,6 +2,7 @@
  * Day planning (spec §7.4, §7.10, §7.13): deterministic fallback plans, validation of model plans,
  * block insertion for events/tasks, need overrides and rain swaps.
  */
+import { NEED_WORDS, wordsRegex } from '../../shared/need-words.ts';
 import { MINUTES_PER_DAY, dayOf, formatClock, minuteOfDay, parseClock } from '../../shared/time.ts';
 import type {
   DayPlan,
@@ -491,16 +492,14 @@ export function withEvents(
 // ---------- overrides at execution time ----------
 
 // A match means the block already fixes the need and no override is placed (needOverride returns
-// null), so each entry only lists whole words that the sim's restore rules (sim/needs.ts) count for
-// that need. "forest" is no rest and "shop for food" no meal.
+// null), so each entry uses the same whole words the sim's restore rules (sim/needs.ts) count for
+// that need, leaving out the rules that also need a place (cooking at a food place, fun at a
+// leisure place). "forest" is no rest, "shop for food" no meal, "teach" no tea.
 const ADDRESSES: Record<keyof Needs, RegExp> = {
-  hunger:
-    /\b(eat|eating|breakfast|lunch|dinner|supper|snacks?|bite|meals?|brunch|picnic|tea|coffee|cakes?|pastr(y|ies))\b/i,
-  energy:
-    /\b(rest|resting|nap|napping|relax|relaxing|read|reading|sit|sitting|lounge|lounging|doze|dozing)\b/i,
-  social:
-    /\b(chat|chatting|talk|talking|visit|visiting|meet|meeting|gossip|party|celebrate|celebrating|bake-off|festival|gather|gathering|serve|serving|customers?|class|classes|teach|teaching)\b/i,
-  fun: /\b(play|playing|games?|stroll|walk|walking|garden|gardening|paint|painting|music|guitar|sing|singing|fish|fishing|picnic|dance|dancing|party|bake-off|festival|explore|exploring|read|reading|story|stories)\b/i,
+  hunger: wordsRegex(NEED_WORDS.meal),
+  energy: wordsRegex(NEED_WORDS.energy),
+  social: wordsRegex(NEED_WORDS.social),
+  fun: wordsRegex(NEED_WORDS.fun),
 };
 
 /** A short corrective block when a need is below 20 and the current block does not address it. */
