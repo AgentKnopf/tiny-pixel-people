@@ -503,6 +503,11 @@ const ADDRESSES: Record<keyof Needs, RegExp> = {
   fun: /\b(play|playing|games?|stroll|walk|walking|garden|gardening|paint|painting|music|guitar|sing|singing|fish|fishing|picnic|dance|dancing|party|bake-off|festival|explore|exploring|read|reading|story|stories)\b/i,
 };
 
+/** Minutes after arriving for a meal that social and fun overrides leave to the meal. */
+const MEAL_MINUTES = 30;
+/** Hunger from which a villager counts as fed and a meal block no longer holds overrides back. */
+const FED = 80;
+
 /** A short corrective block when a need is below 20 and the current block does not address it. */
 export function needOverride(
   needs: Needs,
@@ -515,6 +520,8 @@ export function needOverride(
   food?: () => { locationId: LocationId; activity: string; emoji: string },
   /** How far the villager is from a place; with `food`, a planned meal farther away than it does not count. */
   distance?: (locationId: LocationId) => number,
+  /** Minute of the day the villager reached the place of `current`; null while still on the way. */
+  arrivedAt?: number | null,
 ): { need: keyof Needs; block: PlanBlock } | null {
   if (current?.eventId || current?.taskId) return null;
   const order: (keyof Needs)[] = ['energy', 'hunger', 'social', 'fun'];
@@ -524,6 +531,20 @@ export function needOverride(
     // fixes it): a less urgent one waits instead of replacing that block, or the villager walks off
     // to the park with hunger at 0 and the meal never happens.
     if (recentlyFixed(need)) return null;
+    // A chat or a park break waits until the villager has eaten: in an all-day work plan the
+    // lunch hour is the only meal before dinner, and a 45-minute override would take most of it.
+    // The half hour starts on arrival: held back on the walk there, the override would only start
+    // later and still take the meal. Hunger is checked too: the rest of a meal block split by an
+    // override starts a new half hour.
+    if (
+      (need === 'social' || need === 'fun') &&
+      current &&
+      arrivedAt != null &&
+      ADDRESSES.hunger.test(current.activity) &&
+      mod < arrivedAt + MEAL_MINUTES &&
+      needs.hunger < FED
+    )
+      return null;
     const stop = need === 'hunger' && food ? food() : null;
     if (
       current &&

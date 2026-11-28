@@ -216,6 +216,8 @@ export class Mind implements VillagerMind {
   private bumpedPlanDay: number | null = null;
   /** End (game minutes) of the latest override block per need. */
   private readonly needFixUntil: Partial<Record<keyof Needs, GameMinutes>> = {};
+  /** When the villager reached the place of the block it is in (see arrivedAt). */
+  private arrival: { key: string; at: number } | null = null;
   private readonly lastTalkedAt = new Map<VillagerId, GameMinutes>();
   private lastArchiveDay = -1;
   private eventRequested = false;
@@ -1328,6 +1330,17 @@ export class Mind implements VillagerMind {
     if (changed) this.setPlan(plan);
   }
 
+  /** Minute of the day the villager reached `block`'s place, or null while not there. */
+  private arrivedAt(view: WorldView, block: PlanBlock, mod: number): number | null {
+    if (view.self.locationId !== block.locationId) {
+      this.arrival = null;
+      return null;
+    }
+    const key = `${dayOf(view.now)}:${block.start}:${block.locationId}`;
+    if (this.arrival?.key !== key) this.arrival = { key, at: mod };
+    return this.arrival.at;
+  }
+
   private effectiveBlock(view: WorldView, mod: number): PlanBlock {
     const leave = this.leavingAt(dayOf(view.now));
     if (leave !== null && mod >= leave - TRAIN_BUFFER && mod < leave + 120)
@@ -1354,6 +1367,7 @@ export class Mind implements VillagerMind {
           const l = view.locations.find((x) => x.id === id);
           return l ? Math.abs(l.entry.x - view.self.pos.x) + Math.abs(l.entry.y - view.self.pos.y) : Infinity;
         },
+        this.arrivedAt(view, block, mod),
       );
       if (o) {
         this.needFixUntil[o.need] = view.now - mod + o.block.end;
