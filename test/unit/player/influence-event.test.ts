@@ -134,6 +134,7 @@ describe('event influence: a real, attendable player-hosted event', () => {
     const ben = host.states.find((s) => s.id === 'ben')!;
     ada.pos = { ...square.entry };
     ben.pos = { x: 1, y: 1 };
+    host.states.find((s) => s.id === 'cy')!.pos = { x: 1, y: 2 };
     pw.update(1);
     expect(outcomes(service)).toMatchObject({ status: 'happening', attended: ['ada'] });
 
@@ -222,8 +223,9 @@ describe('event influence: 422 on time and place', () => {
   it('the earliest resident bedtime decides', () => {
     const { host, service } = world();
     host.profiles.get('ben')!.sleepTime = '20:30';
-    refusal(service.apply(event({ time: '18:00', minutes: 60 })), 'time');
-    expect(service.apply(event({ time: '18:00', minutes: 30 })).ok).toBe(true);
+    // Ben sleeps at 20:30: the event must end by 19:30.
+    refusal(service.apply(event({ time: '18:00', minutes: 120 })), 'time');
+    expect(service.apply(event({ time: '18:00', minutes: 90 })).ok).toBe(true);
   });
 
   it('a malformed time, minutes out of range, empty or long text from a direct caller', () => {

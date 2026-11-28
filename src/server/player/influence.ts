@@ -1,20 +1,33 @@
+import { isOpenFor, type Hours } from '../cognition/sanitize.ts';
 import type { LearnedFact } from '../cognition/types.ts';
-import type { InfluenceHandler, InfluenceService } from '../sim/influence.ts';
+import type { HandlerRefusal, InfluenceHandler, InfluenceService } from '../sim/influence.ts';
 import { awakeWindow, isAwakeAt } from '../sim/plan.ts';
+import { isAt } from '../sim/world.ts';
 import {
+  INFLUENCE_EVENT_BEDTIME_MARGIN,
+  INFLUENCE_EVENT_LEAD_MINUTES,
+  INFLUENCE_EVENT_MINUTES,
   INFLUENCE_RAIN_HOURS,
+  INFLUENCE_TEXT_MAX,
   RUMOUR_SOURCE_LABELS,
+  type EventOutcomes,
   type InfluenceId,
   type RumourOutcomes,
   type WeatherOutcomes,
 } from '../../shared/influence.ts';
-import { dayOf, MINUTES_PER_DAY } from '../../shared/time.ts';
-import type {
-  GameMinutes,
-  MemoryId,
-  VillagerId,
-  VillagerProfile,
-  VillagerState,
+import { dayOf, formatClock, MINUTES_PER_DAY, parseClock } from '../../shared/time.ts';
+import {
+  PLAYER_ID,
+  type EventId,
+  type GameMinutes,
+  type Location,
+  type LocationId,
+  type MemoryId,
+  type VillageEvent,
+  type VillageEventStatus,
+  type VillagerId,
+  type VillagerProfile,
+  type VillagerState,
 } from '../../shared/types.ts';
 import type { RainWatcher, WeatherController } from './weather.ts';
 
@@ -149,6 +162,164 @@ export function rumourInfluence(deps: RumourDeps): RumourInfluence {
     spread(fact) {
       const id = byOrigin.get(fact.originId);
       if (id) deps.update(id, (o) => o.spreadTo.push({ from: fact.from, to: fact.to, tick: fact.at }));
+    },
+  };
+}
+
+type UpdateEvent = (id: InfluenceId, update: (o: EventOutcomes) => void) => void;
+
+/** The event fields the player world fills in (id, decisions and status are its own). */
+export type EventDraft = Pick<
+  VillageEvent,
+  'title' | 'description' | 'hostId' | 'locationId' | 'start' | 'end' | 'invitees'
+>;
+
+/** What the event handler needs from the player world. */
+export interface EventDeps {
+  now(): GameMinutes;
+  location(id: LocationId): Location | undefined;
+  zoo(): Hours;
+  /** Running villagers with their profiles, visitors included. */
+  villagers(): readonly { state: VillagerState; profile: VillagerProfile }[];
+  events(): readonly VillageEvent[];
+  playerName(): string;
+  /** Notices on the board and the board's size; null when the post office is off. */
+  board(): { notices: number; max: number } | null;
+  /** Free chat-job slots in the LLM queue before it starts dropping jobs; null when unknown. */
+  queueRoom(): number | null;
+  /** Add the event through the normal `event.decide` flow and put its notice up; returns its id. */
+  host(draft: EventDraft): EventId;
+  update: UpdateEvent;
+}
+
+export interface EventInfluence {
+  handler: InfluenceHandler<'event'>;
+  /** Copy decisions, presence and status of tracked events into their outcomes (every sim step). */
+  sync(): void;
+}
+
+/** Never hosts an influence event: houses are private, the hotel is for guests, the butcher is off-screen. */
+const NO_EVENT_PLACES: readonly LocationId[] = ['hotel', 'butcher'];
+const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const OPEN_STATUSES: readonly VillageEventStatus[] = ['proposed', 'scheduled', 'happening'];
+
+function invalid(field: string, message: string): HandlerRefusal {
+  return { status: 422, error: 'invalid', field, message };
+}
+
+/** Bedtime as minutes after today's 00:00; one after midnight counts as late tonight. */
+function bedtime(p: VillagerProfile): number {
+  const { wake, sleep } = awakeWindow(p);
+  return sleep <= wake ? sleep + MINUTES_PER_DAY : sleep;
+}
+
+/**
+ * `POST /api/influence/event` (spec §4.3): a real, attendable event hosted by the player, built
+ * like the toolbar party. Invitations, decisions and attendance run through the engine unchanged.
+ */
+export function eventInfluence(deps: EventDeps): EventInfluence {
+  /** Influence events still scheduled or running: event id -> influence id. */
+  const tracked = new Map<EventId, InfluenceId>();
+  const pending = () =>
+    deps.events().some((e) => tracked.has(e.id) && OPEN_STATUSES.includes(e.status) && e.end > deps.now());
+
+  return {
+    handler: {
+      check(body) {
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        if (!title || title.length > INFLUENCE_TEXT_MAX.eventTitle)
+          return invalid('title', `"title" must be 1 to ${INFLUENCE_TEXT_MAX.eventTitle} characters.`);
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        if (text.length > INFLUENCE_TEXT_MAX.eventText)
+          return invalid('text', `"text" must be at most ${INFLUENCE_TEXT_MAX.eventText} characters.`);
+        const minutes = body.minutes ?? INFLUENCE_EVENT_MINUTES.default;
+        if (
+          !Number.isInteger(minutes) ||
+          minutes < INFLUENCE_EVENT_MINUTES.min ||
+          minutes > INFLUENCE_EVENT_MINUTES.max
+        )
+          return invalid(
+            'minutes',
+            `"minutes" must be a whole number from ${INFLUENCE_EVENT_MINUTES.min} to ${INFLUENCE_EVENT_MINUTES.max}.`,
+          );
+        const loc = deps.location(body.location);
+        if (!loc) return invalid('location', `Unknown location "${body.location}".`);
+        if (loc.kind === 'house' || NO_EVENT_PLACES.includes(loc.id))
+          return invalid('location', `${loc.name} can't host an event.`);
+        if (typeof body.time !== 'string' || !HHMM.test(body.time))
+          return invalid('time', '"time" must be HH:MM today.');
+
+        const now = deps.now();
+        const startMod = parseClock(body.time);
+        const start = dayOf(now) * MINUTES_PER_DAY + startMod;
+        if (start < now + INFLUENCE_EVENT_LEAD_MINUTES)
+          return invalid(
+            'time',
+            `The event must start at least ${INFLUENCE_EVENT_LEAD_MINUTES} game minutes from now (it is ${formatClock(now)}).`,
+          );
+        if (!isOpenFor(loc, startMod, startMod + minutes, deps.zoo()))
+          return invalid('location', `${loc.name} is not open for the whole event.`);
+        const residents = deps.villagers().filter((v) => !v.profile.transient);
+        const latest = Math.min(...residents.map((v) => bedtime(v.profile))) - INFLUENCE_EVENT_BEDTIME_MARGIN;
+        if (startMod + minutes > latest)
+          return invalid(
+            'time',
+            `The event must end by ${formatClock(latest)}, ${INFLUENCE_EVENT_BEDTIME_MARGIN} minutes before the earliest bedtime.`,
+          );
+
+        if (pending()) return { status: 409, error: 'event_pending' };
+        const board = deps.board();
+        if (board && board.notices >= board.max) return { status: 409, error: 'board_full' };
+        const invitees = residents.map((v) => v.state.id);
+        // Every invitee queues an event.decide job at once; past the cap the queue would drop others.
+        const room = deps.queueRoom();
+        if (room !== null && invitees.length > room) return { status: 503, error: 'busy' };
+
+        return {
+          targets: invitees,
+          text: `${deps.playerName()} announced "${title}" at ${loc.name}, ${body.time}`,
+          outcomes: { accepted: [], declined: [], attended: [], status: 'scheduled' },
+          apply: (id) => {
+            const eventId = deps.host({
+              title,
+              description: text,
+              hostId: PLAYER_ID,
+              locationId: loc.id,
+              start,
+              end: start + minutes,
+              invitees,
+            });
+            tracked.set(eventId, id);
+            return { refs: { eventId } };
+          },
+        };
+      },
+      resume(entry) {
+        const { eventId } = entry.refs;
+        if (eventId && OPEN_STATUSES.includes(entry.outcomes.status)) tracked.set(eventId, entry.id);
+      },
+    },
+    sync() {
+      if (tracked.size === 0) return;
+      for (const ev of deps.events()) {
+        const id = tracked.get(ev.id);
+        if (!id) continue;
+        const loc = ev.status === 'happening' ? deps.location(ev.locationId) : undefined;
+        deps.update(id, (o) => {
+          o.accepted = [...ev.accepted];
+          o.declined = [...ev.declined];
+          o.status = ev.status;
+          const there = loc
+            ? deps
+                .villagers()
+                .filter((v) => v.state.status !== 'sleeping' && isAt(loc, v.state.pos))
+                .map((v) => v.state.id)
+            : [];
+          for (const v of [...there, ...(ev.status === 'done' ? ev.attendees : [])])
+            if (v !== PLAYER_ID && !o.attended.includes(v)) o.attended.push(v);
+        });
+        if (!OPEN_STATUSES.includes(ev.status)) tracked.delete(ev.id);
+      }
     },
   };
 }
