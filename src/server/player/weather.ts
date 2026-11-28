@@ -41,7 +41,13 @@ export class WeatherController {
     const now = ctx.host.now();
     this.weather = restored ? { ...restored } : { state: 'clear', since: now, until: null };
     // Only the current rain's swaps matter; without them a reload could never move blocks back.
-    this.swaps = this.raining ? (restoredSwaps ?? []).filter(isRainSwap).map((s) => ({ ...s })) : [];
+    this.swaps =
+      this.raining && Array.isArray(restoredSwaps)
+        ? restoredSwaps
+            .filter(isRainSwap)
+            .filter((s) => ctx.location(s.original) !== undefined)
+            .map((s) => ({ ...s }))
+        : [];
     this.lastHour = Math.floor(now / 60);
   }
 
