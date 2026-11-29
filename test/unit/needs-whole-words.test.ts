@@ -131,3 +131,35 @@ describe('every override activity refills its own need', () => {
     expect(addresses('fun', 'the great bake-off', null)).toBe(true);
   });
 });
+
+describe('job titles are not activities', () => {
+  // A work block named after the job ("Working as Retired teacher") refills nothing by its title;
+  // only explicit social or fun activity words do.
+  it.each([
+    ['social', 'Working as Retired teacher'],
+    ['hunger', 'Working as Retired teacher'],
+    ['fun', 'Working as Storyteller'],
+    ['social', 'Working as Storyteller'],
+  ] as const)('%s is not refilled by "%s"', (need, activity) => {
+    expect(addresses(need, activity, null)).toBe(false);
+  });
+
+  it('a retired teacher at work and a storyteller at work only lose needs', () => {
+    for (const activity of ['Working as Retired teacher', 'Working as Storyteller']) {
+      const n = { hunger: 50, energy: 50, social: 50, fun: 50 };
+      updateNeeds(n, { status: 'acting', activity, location: null }, 60, decay);
+      expect({ activity, ...n }).toEqual({
+        activity,
+        hunger: 50 - decay.hunger,
+        energy: 50 - decay.energy,
+        social: 50 - decay.social,
+        fun: 50 - decay.fun,
+      });
+    }
+  });
+
+  it('the explicit activities still count', () => {
+    expect(addresses('social', 'teach a class', null)).toBe(true);
+    expect(addresses('fun', 'tell a story', null)).toBe(true);
+  });
+});
