@@ -371,24 +371,19 @@ export class PostOffice implements PostOfficeService {
 
   /** Every scheduled non-date event gets a template notice from its host (no LLM). */
   private postEventNotices(now: GameMinutes): void {
-    for (const ev of this.ctx.host.villageEvents()) {
-      if (this.noticedEvents.has(ev.id)) continue;
-      if (ev.kind === 'date' || ev.status !== 'scheduled' || ev.end <= now) continue;
-      this.noticedEvents.add(ev.id);
-      this.postNotice(
-        ev.hostId,
-        eventNoticeText(
-          ev,
-          this.ctx.location(ev.locationId)?.name ?? ev.locationId,
-          this.hostName(ev.hostId),
-        ),
-        now,
-        {
-          eventId: ev.id,
-          expiresAt: ev.end,
-        },
-      );
-    }
+    for (const ev of this.ctx.host.villageEvents()) this.postEventNotice(ev, now);
+  }
+
+  /** The event's template notice from its host, once per event (no LLM). */
+  postEventNotice(ev: VillageEvent, now: GameMinutes): void {
+    if (!this.ctx.post.enabled || this.noticedEvents.has(ev.id)) return;
+    if (ev.kind === 'date' || ev.status !== 'scheduled' || ev.end <= now) return;
+    this.noticedEvents.add(ev.id);
+    const place = this.ctx.location(ev.locationId)?.name ?? ev.locationId;
+    this.postNotice(ev.hostId, eventNoticeText(ev, place, this.hostName(ev.hostId)), now, {
+      eventId: ev.id,
+      expiresAt: ev.end,
+    });
   }
 
   private removeNotice(n: Notice): void {
@@ -533,7 +528,8 @@ function keepEntryFor(
             at,
             refId: r.id,
             authorId: r.startedBy,
-            text: `Rumor started by ${name(r.startedBy)}: ${r.text}`,
+            ...(event.authorLabel !== undefined ? { authorLabel: event.authorLabel } : {}),
+            text: `Rumor started by ${event.authorLabel ?? name(r.startedBy)}: ${r.text}`,
           };
     }
   }

@@ -1,6 +1,8 @@
 import type { LearnedFact } from '../cognition/types.ts';
+import type { RainSwap } from '../persistence/types.ts';
 import type { AnimalChange } from '../sim/types.ts';
 import { SAY_MAX_LENGTH, type ClientMessage, type ServerMessage } from '../../shared/protocol.ts';
+import { parseClock } from '../../shared/time.ts';
 import {
   PLAYER_HOME_ID,
   PLAYER_ID,
@@ -22,6 +24,7 @@ import {
   type PlayerState,
   type Point,
   type Rumor,
+  type VillageEvent,
   type VillagerId,
   type VillagerProfile,
   type VillagerState,
@@ -35,7 +38,15 @@ import { DecorController } from './decor.ts';
 import { Economy } from './economy.ts';
 import { Farm, isOpen, nearLocation } from './farm-economy.ts';
 import { Hotel } from './hotel.ts';
-import { weatherInfluence, type InfluenceRegistry } from './influence.ts';
+import {
+  eventInfluence,
+  rumourInfluence,
+  weatherInfluence,
+  type EventDraft,
+  type EventInfluence,
+  type InfluenceRegistry,
+  type RumourInfluence,
+} from './influence.ts';
 import { HouseVisits } from './house-visits.ts';
 import { PostOffice } from './post-office.ts';
 import { distance, isWalkable, stepAlong, tileOf, walkableNeighbours } from './geometry.ts';
@@ -73,10 +84,14 @@ export interface PlayerWorldSave {
   letters: Letter[];
   notices: Notice[];
   keep: KeepEntry[];
+  /** Absent in older saves. */
+  rainSwaps?: RainSwap[];
 }
 
-/** Snapshot part owned by WP8: the save minus transient profiles and the Keep (fetched with keep.open). */
-export type PlayerWorldSnapshot = Omit<PlayerWorldSave, 'strangers' | 'keep'> & { keepSize: number };
+/** Snapshot part owned by WP8: the save minus transient profiles, rain swaps and the Keep (fetched with keep.open). */
+export type PlayerWorldSnapshot = Omit<PlayerWorldSave, 'strangers' | 'keep' | 'rainSwaps'> & {
+  keepSize: number;
+};
 
 export interface CreatePlayerWorldOptions {
   host: PlayerHost;
@@ -143,6 +158,8 @@ export class PlayerWorld implements PlayerService {
   readonly post: PostOffice;
   private readonly log: WorldEventLog;
   private readonly player: PlayerState;
+  private rumourInfluence?: RumourInfluence;
+  private eventInfluence?: EventInfluence;
 
   constructor(opts: CreatePlayerWorldOptions) {
     const { host, config, restore = {} } = opts;
@@ -150,8 +167,13 @@ export class PlayerWorld implements PlayerService {
     this.ctx.continueIdsAfter(restore);
     this.player = restore.player ? structuredClone(restore.player) : this.initialPlayer();
     this.log = new WorldEventLog(this.ctx, restore.worldEvents);
-    this.rumors = new Rumors(this.ctx, restore.rumors, (rumor, hop) =>
-      this.post.log(hop ? { kind: 'rumor', rumor, hop } : { kind: 'rumor', rumor }, this.ctx.host.now()),
+    this.rumors = new Rumors(this.ctx, restore.rumors, (rumor, hop, authorLabel) =>
+      this.post.log(
+        hop
+          ? { kind: 'rumor', rumor, hop }
+          : { kind: 'rumor', rumor, ...(authorLabel !== undefined ? { authorLabel } : {}) },
+        this.ctx.host.now(),
+      ),
     );
     this.post = new PostOffice(
       this.ctx,
@@ -159,7 +181,7 @@ export class PlayerWorld implements PlayerService {
       { caw: () => this.ctx.host.caw?.('letter') },
       { letters: restore.letters, notices: restore.notices, keep: restore.keep },
     );
-    this.weatherCtl = new WeatherController(this.ctx, this.log, restore.weather);
+    this.weatherCtl = new WeatherController(this.ctx, this.log, restore.weather, restore.rainSwaps);
     this.items = new ItemField(this.ctx, restore.items);
     const transients = restore.strangers ?? [];
     this.strangers = new Strangers(
@@ -212,10 +234,20 @@ export class PlayerWorld implements PlayerService {
   }
 
   /**
-   * Register the influence endpoints this world owns (weather). Call after construction so
-   * `resume` finds the restored weather (spec v2 influence §4.5).
+   * Register the influence endpoints this world owns (weather, rumour, event). Call after
+   * construction so `resume` finds the restored weather, rumours and events (spec v2 influence
+   * §4.1, §4.3, §4.5).
    */
   registerInfluence(registry: InfluenceRegistry): void {
+    this.rumourInfluence = rumourInfluence({
+      now: () => this.ctx.host.now(),
+      villager: (id) => this.ctx.villager(id),
+      profile: (id) => this.ctx.host.profile(id),
+      nameOf: (id) => this.ctx.nameOf(id),
+      tell: (to, text, label, influenceId) => this.tellInfluenceRumour(to, text, label, influenceId),
+      update: (id, update) => registry.updateOutcomes('rumour', id, update),
+    });
+    registry.register('rumour', this.rumourInfluence.handler);
     registry.register(
       'weather',
       weatherInfluence(
@@ -224,6 +256,42 @@ export class PlayerWorld implements PlayerService {
         (id, update) => registry.updateOutcomes('weather', id, update),
       ),
     );
+    this.eventInfluence = eventInfluence({
+      now: () => this.ctx.host.now(),
+      location: (id) => this.ctx.location(id),
+      zoo: () => ({ open: parseClock(this.ctx.zoo.openTime), close: parseClock(this.ctx.zoo.closeTime) }),
+      villagers: () =>
+        this.ctx.host.villagers().flatMap((state) => {
+          const profile = this.ctx.host.profile(state.id);
+          return profile ? [{ state, profile }] : [];
+        }),
+      events: () => this.ctx.host.villageEvents(),
+      playerName: () => this.player.name,
+      board: () =>
+        this.ctx.post.enabled ? { notices: this.post.notices().length, max: this.ctx.post.maxNotices } : null,
+      queueRoom: () => {
+        const q = this.ctx.host.llm;
+        return q?.maxQueued === undefined ? null : q.maxQueued - q.stats().queued;
+      },
+      host: (draft) => this.hostInfluenceEvent(draft),
+      update: (id, update) => registry.updateOutcomes('event', id, update),
+    });
+    registry.register('event', this.eventInfluence.handler);
+  }
+
+  private hostInfluenceEvent(draft: EventDraft): string {
+    const now = this.ctx.host.now();
+    const event: VillageEvent = {
+      id: this.ctx.id('event'),
+      ...draft,
+      accepted: [],
+      declined: [],
+      attendees: [],
+      status: 'scheduled',
+    };
+    this.ctx.host.addVillageEvent(event);
+    this.post.postEventNotice(event, now);
+    return event.id;
   }
 
   // ---------- engine loop ----------
@@ -245,6 +313,7 @@ export class PlayerWorld implements PlayerService {
     this.visitors.update(now);
     if (this.houseVisits.update(dt, now)) this.broadcastPlayer();
     this.post.update(now);
+    this.eventInfluence?.sync();
     for (const letter of this.post.readAtHome(now)) this.ctx.host.letterRead?.(letter.to, letter);
   }
 
@@ -316,7 +385,9 @@ export class PlayerWorld implements PlayerService {
 
   /** `MindWorld.recordLearned`: a fact passed between villagers; adds a rumor hop if it is tracked. */
   onLearned(fact: LearnedFact): Rumor | null {
-    return this.rumors.recordLearned(fact);
+    const rumor = this.rumors.recordLearned(fact);
+    if (rumor) this.rumourInfluence?.spread(fact);
+    return rumor;
   }
 
   /** `MindWorld.taskCompleted`: pay `economy.taskReward` once per task. */
@@ -442,6 +513,7 @@ export class PlayerWorld implements PlayerService {
       visitors: [...this.visitors.visitors()],
       houseVisits: [...this.houseVisits.visits()],
       ...this.post.serialize(),
+      ...(this.weatherCtl.savedSwaps().length > 0 ? { rainSwaps: this.weatherCtl.savedSwaps() } : {}),
     });
   }
 
@@ -570,6 +642,22 @@ export class PlayerWorld implements PlayerService {
     this.rumors.start(text.value, PLAYER_ID, originId, now, [villagerId]);
     this.ctx.toast('🗣', `You whispered a rumor to ${this.ctx.nameOf(villagerId)}`);
     return { ok: true };
+  }
+
+  /** An influence rumour: like `tellRumor`, but from `label`, with no walk, speech or toast. */
+  private tellInfluenceRumour(to: VillagerId, text: string, label: string, influenceId: string): string {
+    const now = this.ctx.host.now();
+    const originId = this.ctx.id('fact');
+    // Tracked before the memory exists, so nothing can start it as a rumour by `to` instead.
+    this.rumors.start(text, PLAYER_ID, originId, now, [to], label);
+    this.ctx.host.addMemory(to, {
+      at: now,
+      kind: 'heard',
+      text: `${label} told me: ${text}`,
+      importance: 7,
+      meta: { originId, influenceId },
+    });
+    return originId;
   }
 
   private buy(locationId: LocationId, itemId: ItemId): CommandResult {

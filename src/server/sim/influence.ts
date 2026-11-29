@@ -35,8 +35,11 @@ export function queueBusyAt(maxQueued: number): number {
 
 export type InfluenceEntryOf<E extends InfluenceEndpoint> = Extract<InfluenceEntry, { endpoint: E }>;
 
-/** Refusals an endpoint handler decides (422 / 409); 503 and 429 are the service's. */
-export type HandlerRefusal = Extract<InfluenceRefusal, { status: 422 | 409 }>;
+/**
+ * Refusals an endpoint handler decides (422 / 409, and 503 when its own model work would not fit
+ * in the queue); the village-wide 503 and the 429 are the service's.
+ */
+export type HandlerRefusal = Extract<InfluenceRefusal, { status: 422 | 409 | 503 }>;
 
 /** A checked influence, ready to apply. Nothing in the world has changed yet. */
 export interface InfluencePlan<E extends InfluenceEndpoint> {
