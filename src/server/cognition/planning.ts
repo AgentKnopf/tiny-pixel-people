@@ -506,6 +506,8 @@ const ADDRESSES: Record<keyof Needs, RegExp> = {
 const MEAL_MINUTES = 30;
 /** Hunger from which a villager counts as fed and a meal block no longer holds overrides back. */
 const FED = 80;
+/** Below this, a social or fun need no longer waits for the meal. */
+const CRITICAL = 10;
 
 /** A short corrective block when a need is below 20 and the current block does not address it. */
 export function needOverride(
@@ -534,16 +536,18 @@ export function needOverride(
     // lunch hour is the only meal before dinner, and a 45-minute override would take most of it.
     // The half hour starts on arrival: held back on the walk there, the override would only start
     // later and still take the meal. Hunger is checked too: the rest of a meal block split by an
-    // override starts a new half hour.
+    // override starts a new half hour. A critical social or fun need does not wait, and a held
+    // social need does not hold back a critical fun need.
     if (
       (need === 'social' || need === 'fun') &&
       current &&
       arrivedAt != null &&
       ADDRESSES.hunger.test(current.activity) &&
       mod < arrivedAt + MEAL_MINUTES &&
-      needs.hunger < FED
+      needs.hunger < FED &&
+      needs[need] >= CRITICAL
     )
-      return null;
+      continue;
     const stop = need === 'hunger' && food ? food() : null;
     if (
       current &&

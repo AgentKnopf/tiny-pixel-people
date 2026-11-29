@@ -179,6 +179,10 @@ describe('planning', () => {
     expect(override({ ...lonely, hunger: 95 }, lunch, 735, 720)?.need).toBe('social');
     // Energy comes before hunger and may still take the meal.
     expect(override({ ...lonely, energy: 10 }, lunch, 735, 720)?.need).toBe('energy');
+    // A critical need does not wait for the meal, even behind a held one.
+    expect(override({ ...lonely, social: 9 }, lunch, 735, 720)?.need).toBe('social');
+    expect(override({ ...lonely, social: 15, fun: 9 }, lunch, 735, 720)?.need).toBe('fun');
+    expect(override({ ...lonely, social: 15, fun: 15 }, lunch, 735, 720)).toBeNull();
     // Work is not a meal: the same chat override takes a work block.
     const work = { start: 420, end: 720, locationId: 'house_mia', activity: 'Working as Retired teacher' };
     expect(override(lonely, work, 600, 420)?.need).toBe('social');
