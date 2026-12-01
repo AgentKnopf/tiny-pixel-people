@@ -502,6 +502,11 @@ const ADDRESSES: Record<keyof Needs, RegExp> = {
   fun: wordsRegex(NEED_WORDS.fun),
 };
 
+/** Whether a block's activity is a meal or snack (the same words the sim counts as eating). */
+export function fixesHunger(activity: string): boolean {
+  return ADDRESSES.hunger.test(activity);
+}
+
 /** Minutes after arriving for a meal that social and fun overrides leave to the meal. */
 const MEAL_MINUTES = 30;
 /** Hunger from which a villager counts as fed and a meal block no longer holds overrides back. */
