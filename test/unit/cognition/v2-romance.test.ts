@@ -609,6 +609,20 @@ describe('the shy pair (v2 §7.1)', () => {
     expect(laude.wantsToTalkTo(view, 'franzi')).toBe(false);
   });
 
+  it('leaves a hungry villager on the way to food alone, even at the post office', async () => {
+    const v = shyVillage(1);
+    await v.advanceTo(at(1, '10:01'));
+    const laude = v.minds.get('laude')!;
+    forceRandom(laude, 0.999);
+    v.states.get('laude')!.locationId = 'post_office';
+    v.states.get('laude')!.needs.hunger = 10;
+    expect(laude.update(v.view('laude'))).toMatchObject({ activity: expect.stringMatching(/eat|bite/) });
+    v.states.get('laude')!.locationId = 'post_office';
+    expect(laude.wantsToTalkTo(v.view('laude'), 'franzi')).toBe(false);
+    v.states.get('laude')!.needs.hunger = 20;
+    expect(laude.wantsToTalkTo(v.view('laude'), 'franzi')).toBe(true);
+  });
+
   it('asks only from day shyMinDays with affinity 8+ both ways and six talks', async () => {
     const cfg = testConfig().romance!;
     const v = shyVillage(cfg.shyMinDays);

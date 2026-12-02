@@ -62,6 +62,7 @@ import {
   emojiFor,
   ensureVariety,
   eventBlock,
+  fixesHunger,
   insertBlock,
   isAwake,
   makePlan,
@@ -146,6 +147,8 @@ const HOT_NEWS_IMPORTANCE = 7;
 const HOT_NEWS_WINDOW = 12 * 60;
 /** Game minutes between attempts to walk up to someone with news. */
 const SEEK_COOLDOWN = 30;
+/** Below this hunger, a villager in a meal or hunger override turns down non-player chats. */
+const HUNGRY = 20;
 /** Game minutes a retrieval waits for its query embedding before ranking by keywords alone. */
 const RECALL_MAX_WAIT = 10;
 /** Game minutes after waking during which a pending morning plan puts the village in a plan rush. */
@@ -381,6 +384,7 @@ export class Mind implements VillagerMind {
     if (!isAwake(this.window, minuteOfDay(view.now))) return false;
     if (view.self.status === 'sleeping' || view.self.status === 'talking') return false;
     if (otherId === PLAYER_ID) return true;
+    if (this.eatingHungry(view)) return false;
     const last = this.lastTalkedAt.get(otherId) ?? view.self.relationships[otherId]?.lastTalkedAt;
     if (last !== undefined && view.now - last < this.settings.pairCooldownMinutes) return false;
     // The shy pair is always up for a (short, awkward) chat at the post office.
@@ -397,6 +401,17 @@ export class Mind implements VillagerMind {
     if (view.self.needs.social < 40) p += 0.15;
     if (load === 'busy' && !news) p *= 0.3;
     return this.deps.random() < clamp(p, 0.05, 0.95);
+  }
+
+  /**
+   * Hungry and in a meal or a hunger override: chats wait. Each one that starts pulls the villager
+   * away from the food and the meal block can run out with hunger still at zero.
+   */
+  private eatingHungry(view: WorldView): boolean {
+    if (view.self.needs.hunger >= HUNGRY) return false;
+    if (view.now < (this.needFixUntil.hunger ?? -Infinity)) return true;
+    const block = blockAt(this.plan, minuteOfDay(view.now));
+    return !!block && !block.eventId && !block.taskId && fixesHunger(block.activity);
   }
 
   serialize(): MindSnapshot {
@@ -745,6 +760,7 @@ export class Mind implements VillagerMind {
     const now = view.now;
     if (now - this.lastSeekAt < SEEK_COOLDOWN || mod > planEnd(this.window) - 60) return null;
     if (block.eventId || block.taskId || view.self.status === 'walking') return null;
+    if (this.eatingHungry(view)) return null;
     const hot = this.hotNews(now);
     if (!hot) return null;
     const origin = hot.meta.originId ?? hot.id;
@@ -755,6 +771,7 @@ export class Mind implements VillagerMind {
       const ov = other.lastView;
       if (!ov || ov.self.conversationId || ['sleeping', 'talking'].includes(ov.self.status)) continue;
       if (!isAwake(other.window, minuteOfDay(now))) continue;
+      if (other.eatingHungry(ov)) continue;
       const last = this.lastTalkedAt.get(id) ?? view.self.relationships[id]?.lastTalkedAt;
       if (last !== undefined && now - last < this.settings.pairCooldownMinutes) continue;
       if (!this.newsFor(id, now, 5).some((m) => (m.meta.originId ?? m.id) === origin)) continue;
