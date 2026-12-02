@@ -157,6 +157,37 @@ describe('planning', () => {
     expect(needOverride(fed, lunch, LOCATIONS, 'house_mia', 610, () => false)?.need).toBe('social');
   });
 
+  it('a social or fun override never cuts the first half hour after arriving for a meal, even with hunger fine', () => {
+    // An all-day work plan (a retired teacher at home) has one lunch hour: if a chat or a park
+    // break takes it, the next meal is dinner.
+    const lunch = { start: 720, end: 780, locationId: 'cafe', activity: 'Having lunch' };
+    const lonely = { hunger: 68, energy: 80, social: 10, fun: 10 };
+    const override = (needs: typeof lonely, block: typeof lunch, mod: number, arrivedAt: number | null) =>
+      needOverride(needs, block, LOCATIONS, 'house_mia', mod, () => false, undefined, undefined, arrivedAt);
+    for (const mod of [720, 735, 749]) expect(override(lonely, lunch, mod, 720), `${mod}`).toBeNull();
+    expect(override(lonely, lunch, 750, 720)?.need).toBe('social');
+    // The half hour counts from arrival: on the walk there nothing is held back (holding the
+    // override there would only start it later, still inside the meal).
+    expect(override(lonely, lunch, 735, null)?.need).toBe('social');
+    for (const mod of [745, 760, 774]) expect(override(lonely, lunch, mod, 745), `${mod}`).toBeNull();
+    expect(override(lonely, lunch, 775, 745)?.need).toBe('social');
+    // A long evening meal is protected for its first half hour only.
+    const dinner = { start: 1140, end: 1290, locationId: 'house_mia', activity: 'Dinner and a good book' };
+    expect(override(lonely, dinner, 1160, 1140)).toBeNull();
+    expect(override(lonely, dinner, 1170, 1140)?.need).toBe('social');
+    // Once fed, the rest of the meal is free again (an earlier override split it into a new block).
+    expect(override({ ...lonely, hunger: 95 }, lunch, 735, 720)?.need).toBe('social');
+    // Energy comes before hunger and may still take the meal.
+    expect(override({ ...lonely, energy: 10 }, lunch, 735, 720)?.need).toBe('energy');
+    // A critical need does not wait for the meal, even behind a held one.
+    expect(override({ ...lonely, social: 9 }, lunch, 735, 720)?.need).toBe('social');
+    expect(override({ ...lonely, social: 15, fun: 9 }, lunch, 735, 720)?.need).toBe('fun');
+    expect(override({ ...lonely, social: 15, fun: 15 }, lunch, 735, 720)).toBeNull();
+    // Work is not a meal: the same chat override takes a work block.
+    const work = { start: 420, end: 720, locationId: 'house_mia', activity: 'Working as Retired teacher' };
+    expect(override(lonely, work, 600, 420)?.need).toBe('social');
+  });
+
   it('a block counts as fixing a need only when its words restore that need in the sim', () => {
     const block = (activity: string) => ({ start: 600, end: 780, locationId: 'house_mia', activity });
     const fixes = (needs: Needs, activity: string) =>

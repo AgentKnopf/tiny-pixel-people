@@ -1,3 +1,4 @@
+import { NEED_WORDS, wordsRegex } from '../../shared/need-words.ts';
 import { parseClock } from '../../shared/time.ts';
 import type { Location, Needs, PlanBlock, Point, VillagerStatus } from '../../shared/types.ts';
 import type { AppConfig } from '../config.ts';
@@ -33,28 +34,15 @@ const isLeisurePlace = (l: Location | null) => !!l && (l.kind === 'public' || l.
  * acting or attending. Matching is deterministic so needs never depend on the LLM.
  */
 export const RESTORE_RULES: readonly Restore[] = [
-  {
-    need: 'hunger',
-    perHour: 45,
-    keywords:
-      /\b(eat|eating|breakfast|lunch|dinner|supper|snack|bite|meal|brunch|picnic|tea|coffee|cake|pastr)/i,
-  },
-  { need: 'hunger', perHour: 15, where: isFoodPlace, keywords: /\b(bak|cook|taste|bread|bun)/i },
-  { need: 'energy', perHour: 10, keywords: /\b(rest|nap|relax|read|sit|lounge|doze)/i },
-  {
-    need: 'social',
-    perHour: 12,
-    keywords:
-      /\b(chat|talk|visit|meet|gossip|party|celebrat|bake-off|festival|gather|serve|customer|class|teach)/i,
-  },
-  {
-    need: 'fun',
-    perHour: 15,
-    keywords:
-      /\b(play|game|stroll|walk|garden|paint|music|guitar|sing|fish|picnic|dance|party|bake-off|festival|explor|read|story)/i,
-  },
+  { need: 'hunger', perHour: 45, keywords: wordsRegex(NEED_WORDS.meal) },
+  { need: 'hunger', perHour: 15, where: isFoodPlace, keywords: wordsRegex(NEED_WORDS.cooking) },
+  { need: 'energy', perHour: 10, keywords: wordsRegex(NEED_WORDS.energy) },
+  { need: 'social', perHour: 12, keywords: wordsRegex(NEED_WORDS.social) },
+  { need: 'fun', perHour: 15, keywords: wordsRegex(NEED_WORDS.fun) },
   { need: 'fun', perHour: 6, where: isLeisurePlace },
 ];
+
+const SLEEP = wordsRegex(NEED_WORDS.sleep);
 
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 
@@ -99,7 +87,7 @@ export function addNeed(needs: Needs, key: NeedKey, amount: number): void {
 
 /** Does this activity (at this location) restore `need`? */
 export function addresses(need: NeedKey, activity: string, location: Location | null): boolean {
-  if (need === 'energy' && /\b(sleep|nap|rest)/i.test(activity)) return true;
+  if (need === 'energy' && SLEEP.test(activity)) return true;
   return RESTORE_RULES.some(
     (r) =>
       r.need === need &&
