@@ -239,6 +239,18 @@ Other websites can't control or read the game, even though there is no login:
 | `token`       | `""`          | Bearer token required on every observer request when set (`OBSERVER_TOKEN` overrides it).   |
 | `logSize`     | `5000`        | Town log entries kept.                                                                      |
 
+## `influence`: nudge the town from another program
+
+| Key          | Default | Meaning                                                                                                                  |
+| ------------ | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`    | `false` | Serve the [influence API](../influence-api.md).                                                                          |
+| `token`      | `""`    | Bearer token, required when enabled: at least 32 printable ASCII characters, no spaces (`INFLUENCE_TOKEN` overrides it). |
+| `perGameDay` | `6`     | Accepted influences per game day, all endpoints together, 0–1000. `0`: no limit.                                         |
+| `logMax`     | `500`   | Influence log entries kept in the save, 50–5000.                                                                         |
+
+The influence API is only served on the game server port and only to clients on this machine. With
+`enabled: true` and no valid token the server does not start.
+
 ## `debug`
 
 | Key     | Default | Meaning                                                                                                     |
@@ -264,6 +276,7 @@ Other websites can't control or read the game, even though there is no login:
 | `TPP_DEBUG`              | `debug` (`1`, `true` or `yes` turn it on) |
 | `TPP_OBSERVER_PORT`      | `observer.port`                           |
 | `OBSERVER_TOKEN`         | `observer.token`                          |
+| `INFLUENCE_TOKEN`        | `influence.token`                         |
 
 Empty variables are ignored. Any other variable can hold an API key and be referenced with
 `llm.apiKeyEnv` / `embeddings.apiKeyEnv`, for example `OPENROUTER_API_KEY`. Without

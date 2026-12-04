@@ -7,6 +7,9 @@ Start with the [README](../README.md) for the one-command quick start.
 - [User guide](user-guide.md): how to play.
 - [Troubleshooting](troubleshooting.md): when something doesn't work.
 - [Observer API](observer-api.md): follow the village from another program (read-only JSON).
+- [Influence API](influence-api.md): nudge the village from another program (opt-in, needs a
+  token).
+- [Release notes](release-notes.md): what changed.
 
 ## Setup
 
@@ -23,6 +26,8 @@ Start with the [README](../README.md) for the one-command quick start.
 
 - [Observer API](observer-api.md): the read-only HTTP API for following the village from another
   program.
+- [Influence API](influence-api.md): the opt-in HTTP API that adds rumours, notes, events,
+  thoughts and rain, with its status codes, limits and log.
 - [Architecture](architecture.md): how the parts fit together.
 - [Acceptance tests](acceptance.md): the automated suite and the live check against a real model.
 - [Specs](spec/): the original spec with the binding decisions, the technical spec (v1 and the v2
