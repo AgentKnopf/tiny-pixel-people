@@ -1,6 +1,7 @@
 import type { LearnedFact } from '../cognition/types.ts';
 import type { RainSwap } from '../persistence/types.ts';
 import type { AnimalChange } from '../sim/types.ts';
+import { cleanText } from '../net/influence-text.ts';
 import { SAY_MAX_LENGTH, type ClientMessage, type ServerMessage } from '../../shared/protocol.ts';
 import { parseClock } from '../../shared/time.ts';
 import {
@@ -593,7 +594,7 @@ export class PlayerWorld implements PlayerService {
   private say(villagerId: VillagerId, raw: string, mode: 'say' | 'ask'): CommandResult {
     const v = this.awakeVillager(villagerId);
     if (!v.ok) return v;
-    const text = cleanText(raw);
+    const text = cleanSaid(raw);
     if (!text.ok) return text;
     if (mode !== 'say' && mode !== 'ask') return { ok: false, reason: `Unknown mode "${String(mode)}"` };
     this.approach(v.villager);
@@ -619,7 +620,7 @@ export class PlayerWorld implements PlayerService {
   private tellRumor(villagerId: VillagerId, raw: string): CommandResult {
     const v = this.awakeVillager(villagerId);
     if (!v.ok) return v;
-    const text = cleanText(raw);
+    const text = cleanSaid(raw);
     if (!text.ok) return text;
     const now = this.ctx.host.now();
     const originId = this.ctx.id('fact');
@@ -706,10 +707,9 @@ export class PlayerWorld implements PlayerService {
         this.ctx.log(`${this.player.name} pet ${pet.name}`);
         return { ok: true };
       case 'rename': {
-        const n = (name ?? '').trim();
-        if (n.length < 1 || n.length > PET_NAME_MAX) {
-          return { ok: false, reason: `Pet names need 1–${PET_NAME_MAX} characters` };
-        }
+        const res = cleanText(name, PET_NAME_MAX);
+        if (!res.ok) return { ok: false, reason: `Pet names need 1–${PET_NAME_MAX} characters` };
+        const n = res.text;
         pet.name = n;
         this.ctx.toast('🐾', `Your pet is now called ${n}`);
         break;
@@ -827,10 +827,11 @@ export function isLiked(likes: readonly string[], itemId: string, itemName: stri
   });
 }
 
-function cleanText(raw: unknown): { ok: true; value: string } | { ok: false; reason: string } {
-  const value = typeof raw === 'string' ? raw.trim() : '';
-  if (!value) return { ok: false, reason: 'Say something first' };
-  if (value.length > SAY_MAX_LENGTH)
-    return { ok: false, reason: `Keep it under ${SAY_MAX_LENGTH} characters` };
-  return { ok: true, value };
+function cleanSaid(raw: unknown): { ok: true; value: string } | { ok: false; reason: string } {
+  const res = cleanText(raw, SAY_MAX_LENGTH);
+  if (res.ok) return { ok: true, value: res.text };
+  return {
+    ok: false,
+    reason: res.reason === 'too_long' ? `Keep it under ${SAY_MAX_LENGTH} characters` : 'Say something first',
+  };
 }

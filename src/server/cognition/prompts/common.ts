@@ -24,11 +24,28 @@ export function clock(t: GameMinutes): string {
   return `day ${dayOf(t) + 1}, ${formatClock(t)}`;
 }
 
+const PROMPT_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/;
+const PROMPT_BREAKS = /\s*[\r\n\v\f\u0085\u2028\u2029]+\s*/g;
+
+/**
+ * One line for memory and prompt text: each run of line breaks becomes ` / `. Letters keep their
+ * paragraphs in storage, and old saves may hold raw breaks; a break inside a prompt could start a
+ * line that reads like a numbered memory, a news index or a speaker turn. Single-line text is
+ * returned unchanged.
+ */
+export function flattenForPrompt(text: string): string {
+  if (!PROMPT_BREAK.test(text)) return text;
+  return text
+    .replace(PROMPT_BREAKS, ' / ')
+    .replace(/^ \/ | \/ $/g, '')
+    .trim();
+}
+
 export function memoryLines(memories: readonly Memory[], numbered = false, max = 12): string {
   if (memories.length === 0) return '(nothing in particular)';
   return memories
     .slice(0, max)
-    .map((m, i) => `${numbered ? `${i + 1}.` : '-'} ${m.text.slice(0, 200)}`)
+    .map((m, i) => `${numbered ? `${i + 1}.` : '-'} ${flattenForPrompt(m.text).slice(0, 200)}`)
     .join('\n');
 }
 

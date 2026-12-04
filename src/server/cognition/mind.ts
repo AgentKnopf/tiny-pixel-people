@@ -83,6 +83,7 @@ import {
   type WakeWindow,
 } from './planning.ts';
 import { isNewsworthy, selectNews, newsText } from './gossip.ts';
+import { flattenForPrompt } from './prompts/common.ts';
 import { planDayPrompt, planRevisePrompt } from './prompts/plan.ts';
 import {
   daySummaryPrompt,
@@ -549,9 +550,16 @@ export class Mind implements VillagerMind {
       temperature: this.settings.temperature,
       maxTokens: 220,
     });
-    const reply = ensureReference(res.value, letter.text);
-    const source: Provenance = res.source === 'llm' && reply === res.value ? 'llm' : 'fallback';
-    const sent = this.world.sendLetter?.(PLAYER_ID, reply, { replyTo: letter.id, source });
+    let reply = ensureReference(res.value, letter.text);
+    let source: Provenance = res.source === 'llm' && reply === res.value ? 'llm' : 'fallback';
+    let sent = this.world.sendLetter?.(PLAYER_ID, reply, { replyTo: letter.id, source });
+    // The post office refuses text that cleans to nothing (e.g. a bare "Assistant:"); the letter is
+    // already marked as answered, so send the template once instead of leaving it unanswered.
+    if (!sent && source === 'llm') {
+      reply = fallbackLetterReply(this.profile, letter.text);
+      source = 'fallback';
+      sent = this.world.sendLetter?.(PLAYER_ID, reply, { replyTo: letter.id, source });
+    }
     if (!sent) return;
     this.addMemory({
       kind: 'note',
@@ -1903,7 +1911,7 @@ export class Mind implements VillagerMind {
       this.addMemory({
         kind: 'note',
         at: now,
-        text: `I found a note on my door from ${author}: "${note.text.slice(0, 300)}"`,
+        text: `I found a note on my door from ${author}: "${flattenForPrompt(note.text).slice(0, 300)}"`,
         importance: 8,
         // originId = note id, so rumor tracking can start from the note without knowing memory ids.
         meta: { noteId: note.id, originId: note.id, heardFrom: note.authorId },

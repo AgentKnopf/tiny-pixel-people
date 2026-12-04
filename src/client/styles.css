@@ -1281,6 +1281,12 @@ select:focus {
   margin-top: 2px;
 }
 
+/* Letters keep their paragraphs; other notes are one line, so this changes nothing for them. */
+.note-body,
+.keep-text {
+  white-space: pre-line;
+}
+
 /* Nine dock tiles at full width reach the bottom-left panel below this width. */
 @media (max-width: 1103px) {
   .toolbar .btn-label {

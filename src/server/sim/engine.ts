@@ -57,6 +57,7 @@ import { createMind, Mind } from '../cognition/mind.ts';
 import type { AppConfig } from '../config.ts';
 import { createLlmQueue, type PriorityLlmQueue } from '../llm/queue.ts';
 import { createLogger } from '../log.ts';
+import { cleanText } from '../net/influence-text.ts';
 import { Autosaver, JsonSaveStore, createReplayRecorder } from '../persistence/index.ts';
 import { SAVE_SCHEMA_VERSION, type SaveData } from '../persistence/types.ts';
 import {
@@ -2437,16 +2438,23 @@ export class Engine implements SimEngine, SimHost {
 
     this.registerCommand('note.post', (cmd) => {
       if (cmd.type !== 'note.post') return;
-      const text = cmd.text.trim();
+      const cleaned = cleanText(cmd.text, NOTE_MAX_LENGTH);
       const house = locationById(this.map.locations, cmd.houseId);
       if (!house || house.kind !== 'house' || !house.door)
         return [this.error('That is not a house door.', cmd.requestId)];
       const owners = (house.ownerIds ?? []).filter((id) => id !== PLAYER_ID);
       const ownerId = owners.find((id) => this.runtimes.has(id));
       if (!ownerId) return [this.error('Nobody lives there.', cmd.requestId)];
-      if (!text) return [this.error('The note is empty.', cmd.requestId)];
-      if (text.length > NOTE_MAX_LENGTH)
-        return [this.error(`Notes are limited to ${NOTE_MAX_LENGTH} characters.`, cmd.requestId)];
+      if (!cleaned.ok)
+        return [
+          this.error(
+            cleaned.reason === 'too_long'
+              ? `Notes are limited to ${NOTE_MAX_LENGTH} characters.`
+              : 'The note is empty.',
+            cmd.requestId,
+          ),
+        ];
+      const text = cleaned.text;
       const note: DoorNote = {
         id: `n${++this.seq}`,
         houseId: house.id,

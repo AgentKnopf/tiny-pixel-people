@@ -1,6 +1,7 @@
 /** Gossip (spec §7.6): what a villager might share, and whether it was actually said. */
 import type { ConversationMessage, GameMinutes, Memory, VillagerId } from '../../shared/types.ts';
 import { extractKeywords, keywordOverlap } from './keywords.ts';
+import { flattenForPrompt } from './prompts/common.ts';
 
 const NEWS_KINDS = new Set<Memory['kind']>(['note', 'heard', 'event', 'reflection']);
 const NEWS_WINDOW = 24 * 60;
@@ -81,7 +82,7 @@ const BOARD_RETOLD = 'There is a notice on the board: ';
 
 /** Strip first-person framing so a memory reads as a shareable fact. */
 export function newsText(m: Memory): string {
-  return m.text
+  return flattenForPrompt(m.text)
     .replace(/^I found a note on my door from [^:]+:\s*/i, 'Someone left me a note: ')
     .replace(/^[A-Z][\w' ]{0,30} told me(?: that)?:?\s*/i, '')
     .replace(/^I heard(?: that)?:?\s*/i, '')
@@ -91,7 +92,7 @@ export function newsText(m: Memory): string {
 
 /** Text of a fact as someone who heard it keeps it. */
 export function retoldText(text: string): string {
-  return text.replace(BOARD_READ, BOARD_RETOLD);
+  return flattenForPrompt(text).replace(BOARD_READ, BOARD_RETOLD);
 }
 
 /** Distinctive keywords of a fact (drops very short/common tokens). */

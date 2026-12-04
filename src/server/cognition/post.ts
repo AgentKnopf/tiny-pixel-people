@@ -3,8 +3,8 @@
  * Prompts and fallbacks are pure; the Mind wires them to the queue and the world.
  */
 import { formatClock, minuteOfDay } from '../../shared/time.ts';
-import type { GameMinutes, KeepEntry, Letter, Memory, VillagerProfile } from '../../shared/types.ts';
-import { lines, memoryLines, systemFor } from './prompts/common.ts';
+import type { GameMinutes, KeepEntry, Memory, VillagerProfile } from '../../shared/types.ts';
+import { flattenForPrompt, lines, memoryLines, systemFor } from './prompts/common.ts';
 
 /** The postmaster who logs everything and can look things up in the Keep (spec v2 §8.3). */
 export const KEEPER = 'laude';
@@ -80,7 +80,7 @@ export function letterReplyPrompt(
   return {
     system: systemFor(p),
     user: lines(
-      `You received a letter from ${fromName}: "${letterText}"`,
+      `You received a letter from ${fromName}: "${flattenForPrompt(letterText)}"`,
       `Relevant memories:\n${memoryLines(memories, false, 5)}`,
       `Write a short reply letter (1-3 sentences). Answer what the letter says and mention its topic.`,
       `Example: {"reply":"Dear ${fromName}, thank you for asking about my garden! The roses are blooming."}`,
@@ -117,17 +117,13 @@ export function keepLines(entries: readonly KeepEntry[], names: (id: string) => 
   if (entries.length === 0) return '';
   const items = entries.map(
     (e) =>
-      `- ${e.kind} from ${e.authorLabel ?? names(e.authorId)}${e.recipientId ? ` to ${names(e.recipientId)}` : ''}: ${e.text.slice(0, 160)}`,
+      `- ${e.kind} from ${e.authorLabel ?? names(e.authorId)}${e.recipientId ? ` to ${names(e.recipientId)}` : ''}: ${flattenForPrompt(e.text).slice(0, 160)}`,
   );
   return `You check the Keep (the post office archive):\n${items.join('\n')}`;
 }
 
 export function keepMeta(entries: readonly KeepEntry[]): { id: string; kind: string; text: string }[] {
   return entries.map((e) => ({ id: e.id, kind: e.kind, text: e.text }));
-}
-
-export function letterMemoryText(letter: Letter, fromName: string): string {
-  return `I got a letter from ${fromName}: "${letter.text.slice(0, 300)}"`;
 }
 
 /**

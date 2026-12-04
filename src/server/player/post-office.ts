@@ -14,6 +14,8 @@ import {
   type VillageEvent,
   type VillagerId,
 } from '../../shared/types.ts';
+import { flattenForPrompt } from '../cognition/prompts/common.ts';
+import { cleanText } from '../net/influence-text.ts';
 import { maxIdSuffix, type Ctx } from './context.ts';
 import { distance, distanceToRect } from './geometry.ts';
 import { POST_OFFICE_ID } from './house-visits.ts';
@@ -163,10 +165,9 @@ export class PostOffice implements PostOfficeService {
     now: GameMinutes,
     opts: { replyTo?: LetterId; source?: Provenance } = {},
   ): Letter | CommandResult {
-    const body = typeof text === 'string' ? text.trim() : '';
-    if (!body) return { ok: false, reason: 'Write something first' };
-    if (body.length > NOTE_MAX_LENGTH)
-      return { ok: false, reason: `Keep it under ${NOTE_MAX_LENGTH} characters` };
+    const cleaned = cleanText(text, NOTE_MAX_LENGTH, { paragraphs: true });
+    if (!cleaned.ok) return refusal(cleaned.reason, NOTE_MAX_LENGTH);
+    const body = cleaned.text;
     if (from === to) return { ok: false, reason: "You can't write to yourself" };
     if (to !== PLAYER_ID && !this.ctx.villager(to))
       return { ok: false, reason: `Nobody called "${to}" lives here` };
@@ -266,7 +267,7 @@ export class PostOffice implements PostOfficeService {
       this.ctx.host.addMemory(l.to, {
         at: now,
         kind: 'note',
-        text: `I read a letter from ${this.ctx.nameOf(l.from)}: "${l.text}"`,
+        text: `I read a letter from ${this.ctx.nameOf(l.from)}: "${flattenForPrompt(l.text)}"`,
         importance: fromPlayer ? 6 : 5,
         meta: { letterId: l.id },
       });
@@ -323,10 +324,9 @@ export class PostOffice implements PostOfficeService {
     now: GameMinutes,
     opts: { eventId?: string; expiresAt?: GameMinutes } = {},
   ): Notice | CommandResult {
-    const body = typeof text === 'string' ? text.trim() : '';
-    if (!body) return { ok: false, reason: 'Write something first' };
-    if (body.length > NOTICE_MAX_LENGTH)
-      return { ok: false, reason: `Keep it under ${NOTICE_MAX_LENGTH} characters` };
+    const cleaned = cleanText(text, NOTICE_MAX_LENGTH);
+    if (!cleaned.ok) return refusal(cleaned.reason, NOTICE_MAX_LENGTH);
+    const body = cleaned.text;
     const ttl = now + this.ctx.post.noticeTtlDays * 1440;
     const notice: Notice = {
       id: this.ctx.id('notice'),
@@ -429,7 +429,8 @@ export class PostOffice implements PostOfficeService {
       this.ctx.host.addMemory(LAUDE_ID, {
         at: now,
         kind: rumor ? 'heard' : 'note',
-        text: `📒 ${entry.text}`,
+        // The entry keeps a letter's paragraphs for the Keep view; the memory is one line.
+        text: `📒 ${flattenForPrompt(entry.text)}`,
         importance: rumor ? LOG_RUMOR_IMPORTANCE : LOG_IMPORTANCE,
         meta,
       });
@@ -460,6 +461,13 @@ export class PostOffice implements PostOfficeService {
 }
 
 type LetterStatus = Letter['status'];
+
+function refusal(reason: 'not_string' | 'empty' | 'too_long', max: number): CommandResult {
+  return {
+    ok: false,
+    reason: reason === 'too_long' ? `Keep it under ${max} characters` : 'Write something first',
+  };
+}
 
 export function eventNoticeText(ev: VillageEvent, place: string, host: string): string {
   return `📌 ${ev.title} at ${place}, ${formatClock(ev.start)}. All welcome! (${host})`;
