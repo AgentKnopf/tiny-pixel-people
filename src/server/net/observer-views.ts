@@ -423,6 +423,8 @@ export class ObserverViews {
       to_name: this.nameOf(n.ownerId),
       house: n.houseId,
       text: n.text,
+      ...(n.anonymous ? { anonymous: true } : {}),
+      ...(n.signature !== undefined ? { signature: n.signature } : {}),
       read: n.status !== 'unread',
       status: n.status,
       ...(n.readAt !== undefined ? { read_ts: this.ts(n.readAt) } : {}),

@@ -24,6 +24,11 @@ const clip = (s: string, n = 160) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
+/** Town log wording for an influence note: the truth, without the author villagers never learn. */
+export function anonymousNoteText(n: Pick<DoorNote, 'signature'>, article = 'An'): string {
+  return `${article} anonymous note${n.signature ? ` (signed '${n.signature}')` : ''}`;
+}
+
 function planSignature(p: DayPlan): string[] {
   return p.blocks.map((b) => `${b.start}|${b.locationId}|${b.activity}`);
 }
@@ -427,7 +432,9 @@ export function recordTownLog(engine: Engine, log: TownLog): () => void {
       log.add(
         'note_left',
         [n.authorId, n.ownerId],
-        `${nameOf(n.authorId)} left a note for ${nameOf(n.ownerId)}: "${clip(n.text, 120)}"`,
+        n.anonymous
+          ? `${anonymousNoteText(n)} was left for ${nameOf(n.ownerId)}: "${clip(n.text, 120)}" [influence]`
+          : `${nameOf(n.authorId)} left a note for ${nameOf(n.ownerId)}: "${clip(n.text, 120)}"`,
         {
           noteId: n.id,
           house: n.houseId,
@@ -439,7 +446,9 @@ export function recordTownLog(engine: Engine, log: TownLog): () => void {
       log.add(
         'note_read',
         [n.ownerId, n.authorId],
-        `${nameOf(n.ownerId)} read the note from ${nameOf(n.authorId)}${reply}`,
+        n.anonymous
+          ? `${nameOf(n.ownerId)} read ${anonymousNoteText(n, 'the')}${reply} [influence]`
+          : `${nameOf(n.ownerId)} read the note from ${nameOf(n.authorId)}${reply}`,
         {
           noteId: n.id,
           house: n.houseId,

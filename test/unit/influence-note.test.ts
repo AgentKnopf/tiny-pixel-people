@@ -287,7 +287,7 @@ describe('AC6: an anonymous note is read when the owner gets home awake and answ
       if (req.task === 'note.reply') replyPrompts.push(req.messages.map((m) => m.content).join('\n'));
       return chat(req);
     };
-    names = w.state().villagers.map((v) => v.name);
+    names = w.state().villagers.map((v) => w.profile(v.id).name);
     const awayResident = (tw: TestWorld) =>
       tw.state().villagers.find((v) => {
         if (!awake(v) || v.locationId === null) return false;
@@ -334,7 +334,16 @@ describe('AC6: an anonymous note is read when the owner gets home awake and answ
   it('is unread in /api/notes until the owner is home awake, then read, then replied', () => {
     expect(firstHomeAwake).not.toBeNull();
     expect([...statusWhileAway]).toEqual(['unread']);
-    expect(statuses).toEqual(['unread', 'read', 'replied']);
+    // The mock can answer within the arrival step, so /api/notes may jump from unread to replied;
+    // the broadcasts show every status the note went through.
+    expect(statuses.at(0)).toBe('unread');
+    expect(statuses.at(-1)).toBe('replied');
+    const seen = w
+      .of('note.updated')
+      .filter((m) => m.note.id === noteId)
+      .map((m) => m.note.status)
+      .filter((s, i, all) => s !== all[i - 1]);
+    expect(seen).toEqual(['unread', 'read', 'replied']);
   });
 
   it('sets readAt, repliedAt (within 180 game minutes) and replySource', () => {

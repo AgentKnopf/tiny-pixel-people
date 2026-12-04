@@ -1,3 +1,4 @@
+import { noteAuthorLabel } from '../cognition/prompts/common.ts';
 import type { LearnedFact } from '../cognition/types.ts';
 import type { RainSwap } from '../persistence/types.ts';
 import type { AnimalChange } from '../sim/types.ts';
@@ -398,7 +399,8 @@ export class PlayerWorld implements PlayerService {
 
   /** The owner read a door note; `originId` is the note memory's originId. Starts a rumor. */
   onNoteRead(note: DoorNote, originId: string): Rumor {
-    return this.rumors.start(note.text, note.authorId, originId, this.ctx.host.now(), [note.ownerId]);
+    const label = noteAuthorLabel(note) ?? undefined;
+    return this.rumors.start(note.text, note.authorId, originId, this.ctx.host.now(), [note.ownerId], label);
   }
 
   /** `debug.inject` gave a villager a fact; track it as a rumor. */

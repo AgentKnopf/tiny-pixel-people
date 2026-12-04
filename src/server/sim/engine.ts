@@ -44,14 +44,15 @@ import type {
 import { createConversationRunner } from '../cognition/conversation.ts';
 import { loadTracker } from '../cognition/llm.ts';
 import { villageFor } from '../cognition/village.ts';
-import type {
-  ApplyInfluenceOptions,
-  InfluenceBudget,
-  InfluenceId,
-  InfluenceLogPage,
-  InfluenceLogQuery,
-  InfluenceRequest,
-  InfluenceResult,
+import {
+  INFLUENCE_TEXT_MAX,
+  type ApplyInfluenceOptions,
+  type InfluenceBudget,
+  type InfluenceId,
+  type InfluenceLogPage,
+  type InfluenceLogQuery,
+  type InfluenceRequest,
+  type InfluenceResult,
 } from '../../shared/influence.ts';
 import { createMind, Mind } from '../cognition/mind.ts';
 import type { AppConfig } from '../config.ts';
@@ -80,7 +81,7 @@ import { awakeWindow, currentBlock, isAwakeAt } from './plan.ts';
 import { Rng } from './rng.ts';
 import { createStubConversationRunner } from './stub-mind.ts';
 import { TownLog } from './town-log.ts';
-import { recordTownLog } from './town-recorder.ts';
+import { anonymousNoteText, recordTownLog } from './town-recorder.ts';
 import { InfluenceService, queueBusyAt } from './influence.ts';
 import { Rides } from './rides.ts';
 import { Train } from './train.ts';
@@ -333,6 +334,8 @@ export class Engine implements SimEngine, SimHost {
   private romanceList: Romance[] = [];
   /** Visitors who have had a conversation with a resident. */
   private readonly visitorsMet = new Set<VillagerId>();
+  /** Influence notes by note id, for their read and reply outcomes. */
+  private readonly noteInfluences = new Map<string, InfluenceId>();
   /** Nudges still waiting for their planAfter: target, nudge tick and the plan it had then. */
   private readonly nudgeWaiting = new Map<
     InfluenceId,
@@ -462,6 +465,7 @@ export class Engine implements SimEngine, SimHost {
     this.rides = new Rides(this.map.locations, cfg.zoo, startAt);
     this.registerBuiltins();
     this.registerNudge();
+    this.registerNote();
     recordTownLog(this, this.townLog);
     this.townLog.anchor(true);
   }
@@ -795,6 +799,7 @@ export class Engine implements SimEngine, SimHost {
     if (i >= 0) this.noteList[i] = note;
     else this.noteList.push(note);
     this.broadcast({ type: 'note.updated', note: structuredClone(note) });
+    this.noteOutcomes(note);
     // The Keep logs every note created, read or replied to (spec v2 §8.3), not every rewrite.
     if (!prev || prev.status !== note.status || prev.reply !== note.reply) {
       try {
@@ -2343,6 +2348,141 @@ export class Engine implements SimEngine, SimHost {
 
   // ---------- built-in commands ----------
 
+  // ---------- influence: note (specs/influence-api-v2.md §4.2) ----------
+
+  private noteOutcomes(note: DoorNote): void {
+    const influenceId = note.anonymous ? this.noteInfluences.get(note.id) : undefined;
+    if (!influenceId) return;
+    if (!this.influence.has(influenceId)) {
+      this.noteInfluences.delete(note.id);
+      return;
+    }
+    this.influence.updateOutcomes('note', influenceId, (o) => {
+      if (note.readAt !== undefined) o.readAt ??= note.readAt;
+      if (note.repliedAt !== undefined) o.repliedAt ??= note.repliedAt;
+      if (note.replySource !== undefined) o.replySource ??= note.replySource;
+    });
+    if (note.status === 'replied') this.noteInfluences.delete(note.id);
+  }
+
+  /** Names a signature must not be, so a note never claims a known author (spec §4.2). */
+  private forgedSignature(signed: string): boolean {
+    const norm = (s: string) =>
+      s
+        .normalize('NFKC')
+        .replace(/[\u2018\u2019\u02bc\u0060\u00b4]/g, "'")
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+    const taken = new Set<string>(["laude's keep", norm(this.player.name)]);
+    // Minds call a player still named "You" this.
+    if (this.player.name === 'You') taken.add('the newcomer');
+    for (const p of [...this.profiles, ...[...this.runtimes.values()].map((rt) => rt.profile)]) {
+      taken.add(norm(p.id));
+      taken.add(norm(p.name));
+    }
+    return taken.has(norm(signed));
+  }
+
+  /**
+   * An anonymous note on a resident's door, through the same path as `note.post`. `authorId` is
+   * the player (the truth for the player and the observer); villagers only see the signature.
+   */
+  private registerNote(): void {
+    this.influence.register('note', {
+      check: ({ to, text, signed }) => {
+        const rt = this.runtimes.get(to);
+        const house = rt ? locationById(this.map.locations, rt.profile.homeId) : undefined;
+        if (!rt || rt.profile.transient || !house || !this.noteOwners(house).includes(to))
+          return {
+            status: 422,
+            error: 'invalid',
+            field: 'to',
+            message: `Notes go on the house door of a resident; "${to}" has none.`,
+          };
+        const body = cleanText(text, NOTE_MAX_LENGTH);
+        if (!body.ok)
+          return {
+            status: 422,
+            error: 'invalid',
+            field: 'text',
+            message:
+              body.reason === 'too_long'
+                ? `Notes are limited to ${NOTE_MAX_LENGTH} characters.`
+                : 'The note is empty.',
+          };
+        let signature: string | undefined;
+        if (signed !== undefined) {
+          const max = INFLUENCE_TEXT_MAX.signature;
+          const s = cleanText(signed, max);
+          if (!s.ok)
+            return {
+              status: 422,
+              error: 'invalid',
+              field: 'signed',
+              message:
+                s.reason === 'too_long'
+                  ? `Signatures are limited to ${max} characters.`
+                  : 'The signature is empty.',
+            };
+          if (this.forgedSignature(s.text))
+            return {
+              status: 422,
+              error: 'invalid',
+              field: 'signed',
+              message: 'The signature must not be the name of a villager, the player or the Keep.',
+            };
+          signature = s.text;
+        }
+        const extra = { anonymous: true, ...(signature !== undefined ? { signature } : {}) };
+        return {
+          targets: [to],
+          text: `${anonymousNoteText(extra)} was left for ${rt.profile.name}`,
+          outcomes: {},
+          apply: (influenceId) => {
+            const note = this.pinNote(house, to, body.text, extra);
+            this.noteInfluences.set(note.id, influenceId);
+            return { refs: { noteId: note.id } };
+          },
+        };
+      },
+      resume: (e) => {
+        const note = e.refs.noteId ? this.noteList.find((n) => n.id === e.refs.noteId) : undefined;
+        if (!note) return;
+        this.noteInfluences.set(note.id, e.id);
+        // Outcomes the save may have missed (a note read or replied just before it).
+        this.noteOutcomes(note);
+      },
+    });
+  }
+
+  /** Running owners of a house with a door (the player is never one). */
+  private noteOwners(house: Location): VillagerId[] {
+    if (house.kind !== 'house' || !house.door) return [];
+    return (house.ownerIds ?? []).filter((id) => id !== PLAYER_ID && this.runtimes.has(id));
+  }
+
+  private pinNote(
+    house: Location,
+    ownerId: VillagerId,
+    text: string,
+    extra: Partial<DoorNote> = {},
+  ): DoorNote {
+    const note: DoorNote = {
+      id: `n${++this.seq}`,
+      houseId: house.id,
+      ownerId,
+      authorId: PLAYER_ID,
+      text,
+      postedAt: this.now(),
+      status: 'unread',
+      ...extra,
+    };
+    this.upsertNote(note);
+    this.bus.emit('note.posted', { note });
+    return note;
+  }
+
   // ---------- influence: nudge (specs/influence-api-v2.md §4.4) ----------
 
   /**
@@ -2442,8 +2582,7 @@ export class Engine implements SimEngine, SimHost {
       const house = locationById(this.map.locations, cmd.houseId);
       if (!house || house.kind !== 'house' || !house.door)
         return [this.error('That is not a house door.', cmd.requestId)];
-      const owners = (house.ownerIds ?? []).filter((id) => id !== PLAYER_ID);
-      const ownerId = owners.find((id) => this.runtimes.has(id));
+      const ownerId = this.noteOwners(house)[0];
       if (!ownerId) return [this.error('Nobody lives there.', cmd.requestId)];
       if (!cleaned.ok)
         return [
@@ -2454,19 +2593,8 @@ export class Engine implements SimEngine, SimHost {
             cmd.requestId,
           ),
         ];
-      const text = cleaned.text;
-      const note: DoorNote = {
-        id: `n${++this.seq}`,
-        houseId: house.id,
-        ownerId,
-        authorId: PLAYER_ID,
-        text,
-        postedAt: this.now(),
-        status: 'unread',
-      };
-      this.upsertNote(note);
+      this.pinNote(house, ownerId, cleaned.text);
       this.log('info', `You pinned a note on ${this.nameOf(ownerId)}'s door`);
-      this.bus.emit('note.posted', { note });
       return [];
     });
 

@@ -1,6 +1,7 @@
 /** Shared prompt fragments. Prompts are short and end with an explicit JSON example for 7B models. */
 import { dayOf, formatClock } from '../../../shared/time.ts';
 import type {
+  DoorNote,
   GameMinutes,
   Location,
   Memory,
@@ -10,6 +11,15 @@ import type {
 } from '../../../shared/types.ts';
 
 export const JSON_RULE = 'Answer with ONE JSON object only. No markdown, no explanations.';
+
+/**
+ * How villagers name the author of an influence note ("someone signing as 'the crow'" or
+ * "someone anonymous"); null for an ordinary note, whose author they know.
+ */
+export function noteAuthorLabel(note: Pick<DoorNote, 'anonymous' | 'signature'>): string | null {
+  if (!note.anonymous) return null;
+  return note.signature ? `someone signing as '${note.signature}'` : 'someone anonymous';
+}
 
 export function persona(p: VillagerProfile): string {
   const traits = p.traits.length ? ` Traits: ${p.traits.join(', ')}.` : '';
