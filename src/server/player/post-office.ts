@@ -14,7 +14,7 @@ import {
   type VillageEvent,
   type VillagerId,
 } from '../../shared/types.ts';
-import { flattenForPrompt } from '../cognition/prompts/common.ts';
+import { flattenForPrompt, noteAuthorLabel } from '../cognition/prompts/common.ts';
 import { cleanText } from '../net/influence-text.ts';
 import { maxIdSuffix, type Ctx } from './context.ts';
 import { distance, distanceToRect } from './geometry.ts';
@@ -482,6 +482,27 @@ function keepEntryFor(
     case 'note': {
       const n = event.note;
       const replied = n.status === 'replied' && n.reply;
+      // Villagers read the Keep: an influence note's author is only its label, and a reply to it
+      // has no recipient (that would be the player).
+      const label = noteAuthorLabel(n);
+      if (label !== null)
+        return replied
+          ? {
+              kind: 'reply',
+              at,
+              refId: n.id,
+              authorId: n.ownerId,
+              text: `${name(n.ownerId)} replied to the door note from ${label}: ${n.reply}`,
+            }
+          : {
+              kind: 'note',
+              at,
+              refId: n.id,
+              authorId: n.authorId,
+              authorLabel: label,
+              recipientId: n.ownerId,
+              text: `${n.status === 'read' ? `${name(n.ownerId)} read a door note from ${label}` : `Door note from ${label} to ${name(n.ownerId)}`}: ${n.text}`,
+            };
       return replied
         ? {
             kind: 'reply',

@@ -82,12 +82,18 @@ const BOARD_RETOLD = 'There is a notice on the board: ';
 
 /** Strip first-person framing so a memory reads as a shareable fact. */
 export function newsText(m: Memory): string {
-  return flattenForPrompt(m.text)
-    .replace(/^I found a note on my door from [^:]+:\s*/i, 'Someone left me a note: ')
-    .replace(/^[A-Z][\w' ]{0,30} told me(?: that)?:?\s*/i, '')
-    .replace(/^I heard(?: that)?:?\s*/i, '')
-    .trim()
-    .replace(BOARD_READ, BOARD_RETOLD);
+  return (
+    flattenForPrompt(m.text)
+      // A signature is free text and may hold a colon: it ends at the quote that closes it.
+      .replace(
+        /^I found a note on my door from (?:someone signing as '.*?'(?=: )|[^:]+):\s*/i,
+        'Someone left me a note: ',
+      )
+      .replace(/^[A-Z][\w' ]{0,30} told me(?: that)?:?\s*/i, '')
+      .replace(/^I heard(?: that)?:?\s*/i, '')
+      .trim()
+      .replace(BOARD_READ, BOARD_RETOLD)
+  );
 }
 
 /** Text of a fact as someone who heard it keeps it. */

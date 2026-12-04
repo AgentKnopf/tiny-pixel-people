@@ -83,7 +83,7 @@ import {
   type WakeWindow,
 } from './planning.ts';
 import { isNewsworthy, selectNews, newsText } from './gossip.ts';
-import { flattenForPrompt } from './prompts/common.ts';
+import { flattenForPrompt, noteAuthorLabel } from './prompts/common.ts';
 import { planDayPrompt, planRevisePrompt } from './prompts/plan.ts';
 import {
   daySummaryPrompt,
@@ -1900,24 +1900,31 @@ export class Mind implements VillagerMind {
       if (n.status !== 'read' || n.reply || this.repliedNotes.has(n.id)) continue;
       if (this.pending.has(`note.reply:${n.id}`)) continue;
       this.processedNotes.add(n.id);
-      const who = n.authorId === PLAYER_ID ? this.playerName() : this.nameOf(n.authorId, view);
-      this.replyToNote(view, n, who);
+      this.replyToNote(view, n, this.noteAuthor(n, view));
     }
     for (const note of notes) {
       this.processedNotes.add(note.id);
       const now = view.now;
       this.world.upsertNote({ ...note, status: 'read', readAt: now });
-      const author = note.authorId === PLAYER_ID ? this.playerName() : this.nameOf(note.authorId, view);
+      const author = this.noteAuthor(note, view);
       this.addMemory({
         kind: 'note',
         at: now,
         text: `I found a note on my door from ${author}: "${flattenForPrompt(note.text).slice(0, 300)}"`,
         importance: 8,
         // originId = note id, so rumor tracking can start from the note without knowing memory ids.
-        meta: { noteId: note.id, originId: note.id, heardFrom: note.authorId },
+        // An anonymous note has no villager author to have heard it from.
+        meta: { noteId: note.id, originId: note.id, ...(note.anonymous ? {} : { heardFrom: note.authorId }) },
       });
       this.replyToNote(view, note, author);
     }
+  }
+
+  private noteAuthor(note: DoorNote, view: WorldView): string {
+    return (
+      noteAuthorLabel(note) ??
+      (note.authorId === PLAYER_ID ? this.playerName() : this.nameOf(note.authorId, view))
+    );
   }
 
   private replyToNote(view: WorldView, note: DoorNote, author: string): void {
@@ -1947,13 +1954,19 @@ export class Mind implements VillagerMind {
     const res = await this.ask({
       task: 'note.reply',
       ...noteReplyPrompt(this.profile, author, note.text, memories),
-      meta: { ...this.baseMeta(view), noteText: note.text, noteId: note.id, authorId: note.authorId },
+      meta: {
+        ...this.baseMeta(view),
+        noteText: note.text,
+        noteId: note.id,
+        ...(note.anonymous ? {} : { authorId: note.authorId }),
+      },
       parse: (raw) =>
         cleanLine(asString(pick(asRecord(raw), 'reply', 'text', 'message', 'answer', 'note')), 400),
       acceptText: (t) => cleanLine(t, 400),
       fallback: () => fallbackNoteReply(this.profile, note.text),
       shape: '{"reply":"..."}',
-      priority: PRIORITY.noteReply,
+      // Influence notes come in bursts in the evening: below tomorrow's plans (spec influence §9).
+      priority: note.anonymous ? PRIORITY.planTomorrow - 5 : PRIORITY.noteReply,
       // Never left unanswered: after a few game hours the fallback reply goes up instead.
       deadline: view.now + NOTE_REPLY_DEADLINE,
       temperature: this.settings.temperature,
