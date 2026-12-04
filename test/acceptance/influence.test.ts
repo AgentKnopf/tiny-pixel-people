@@ -365,7 +365,7 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
     expect(about.some((p) => p.includes(CLEAN))).toBe(true);
   });
 
-  it('the influence memory and its retellings are never sent to importance.rate', () => {
+  it('the influence memory, its retellings and talks that carry it are never sent to importance.rate', () => {
     const rated = prompts
       .filter((p) => p.startsWith('importance.rate'))
       .flatMap((p) => p.split('\n').filter((l) => /^\d+\. /.test(l)))
@@ -373,9 +373,9 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
     // Positive control: a plain memory added at the same time is rated, so the filter is not over nothing.
     expect(rated.filter((l) => l.includes('mill wheel')).length).toBeGreaterThan(0);
     expect(carried.filter((m) => m.kind === 'heard').length).toBeGreaterThanOrEqual(2);
-    // Any rated line quoting the rumour must be the summary of the talk that carried it (a plain
-    // conversation memory, rated like any other), never A's memory or a retelling.
-    expect(rated.filter((l) => l.includes('cherry pie') && !l.startsWith('Talked with '))).toEqual([]);
+    // Spec §5/AC10: influence text never reaches the rater, including the summary of a talk
+    // that carried it.
+    expect(rated.filter((l) => l.includes('cherry pie'))).toEqual([]);
   });
 });
 
