@@ -4,14 +4,14 @@
  * with test/fixtures/influence/influence-demo.json). AC12 is measured in influence-perf.test.ts.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../../src/server/config.ts';
 import type { Engine } from '../../src/server/sim/engine.ts';
 import { isAwakeAt } from '../../src/server/sim/plan.ts';
+import { isAt } from '../../src/server/sim/world.ts';
 import type {
   EventOutcomes,
   InfluenceEntry,
@@ -50,11 +50,18 @@ async function boot(opts: Parameters<typeof startInfluenceServer>[0] = {}): Prom
   servers.push(s);
   return s;
 }
+const tmpDirs: string[] = [];
+function tmp(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tmpDirs.push(dir);
+  return dir;
+}
 afterAll(async () => {
   for (const s of servers.splice(0)) {
     allReplies.push(...s.replies);
     await s.close();
   }
+  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 const entryOf = <E extends InfluenceEntry['endpoint']>(entries: InfluenceEntry[], id: string) =>
@@ -97,7 +104,7 @@ describe('AC1: disabled', () => {
 
 describe('AC2 and AC4: startup errors', () => {
   const load = (influence: Record<string, unknown>) => () =>
-    loadConfig({ env: {}, cwd: mkdtempSync(join(tmpdir(), 'tpp-inf-cfg-')), overrides: { influence } });
+    loadConfig({ env: {}, cwd: tmp('tpp-inf-cfg-'), overrides: { influence } });
 
   it('enabled with an empty or 31-character token is a readable ConfigError', () => {
     for (const token of ['', 'x'.repeat(31)]) {
@@ -143,6 +150,7 @@ describe('AC3 and AC4: access and status order over HTTP (default limit 6)', () 
       body: '{"weather":"clear"}',
     });
     expect(r.status).toBe(403);
+    expect(r.json()).not.toEqual({ error: 'The influence API only accepts local clients.' });
   });
 
   const lanIp = Object.values(networkInterfaces())
@@ -152,6 +160,8 @@ describe('AC3 and AC4: access and status order over HTTP (default limit 6)', () 
     const lan = await boot({ villagers: 4, host: '0.0.0.0' });
     const r = await fetch(`http://${lanIp}:${lan.port}/api/influence/log`, { headers: authHeaders() });
     expect(r.status).toBe(403);
+    // The same status as the Host check, so the body tells which check refused it.
+    expect(await r.json()).toEqual({ error: 'The influence API only accepts local clients.' });
     expect([...r.headers.keys()].filter((h) => h.startsWith('access-control-'))).toEqual([]);
   });
 
@@ -171,19 +181,24 @@ describe('AC3 and AC4: access and status order over HTTP (default limit 6)', () 
     expect((await s.post('weather', { weather: 'rain', hours: 4 })).status).toBe(400);
   });
 
-  it('422 for an unknown id, a past time and a closed place', async () => {
+  it('422 for an unknown id, a past time, a place that cannot host, a closed place and a late end', async () => {
     const unknown = await s.post('nudge', bodies.nudge('nobody'));
     expect(unknown.status).toBe(422);
     expect(unknown.json()).toMatchObject({ error: 'invalid', field: 'agent' });
     const event = { title: 'Lantern walk', text: 'Bring a lantern.', location: 'square' };
     expect((await s.post('event', { ...event, time: '09:00' })).json()).toMatchObject({ field: 'time' });
     const house = s.engine.map.locations.find((l) => l.kind === 'house')!.id;
-    const closed = await s.post('event', { ...event, location: house, time: '11:00' });
+    const home = await s.post('event', { ...event, location: house, time: '11:00' });
+    expect(home.status).toBe(422);
+    expect(home.json()).toMatchObject({ field: 'location', message: expect.stringContaining("can't host") });
+    // The post office is open 08:00-18:00, so 17:30 for an hour runs past closing.
+    const closed = await s.post('event', { ...event, location: 'post_office', time: '17:30', minutes: 60 });
     expect(closed.status).toBe(422);
-    expect(closed.json()).toMatchObject({ field: 'location' });
-    expect((await s.post('event', { ...event, location: 'forest', time: '21:30', minutes: 60 })).status).toBe(
-      422,
-    );
+    expect(closed.json()).toMatchObject({ field: 'location', message: expect.stringContaining('not open') });
+    // The square is always open; the earliest bedtime is 21:00, so events must end by 20:00.
+    const late = await s.post('event', { ...event, location: 'square', time: '19:30', minutes: 60 });
+    expect(late.status).toBe(422);
+    expect(late.json()).toMatchObject({ field: 'time', message: expect.stringContaining('must end by') });
   });
 
   it('409 already raining, not raining and board full; the 7th accepted call gets 429; refusals are free', async () => {
@@ -233,6 +248,7 @@ describe('AC3 and AC4: access and status order over HTTP (default limit 6)', () 
     expect(r.status).toBe(503);
     expect(r.json()).toEqual({ error: 'busy' });
     const log = await busy.log();
+    expect(log.status).toBe(200);
     expect(log.entries).toEqual([]);
     expect(log.budget?.usedToday).toBe(0);
   });
@@ -443,6 +459,7 @@ describe('AC7: an influence event is announced, decided and attended', () => {
   let eventId = '';
   let notices: unknown;
   let atStart: EventOutcomes | undefined;
+  let onSquareAtStart: string[] = [];
   let second: Reply | undefined;
   const event = (): VillageEvent => s.engine.events().find((e) => e.id === eventId)!;
   const outcomes = async () => entryOf<'event'>((await s.log()).entries, 'inf_1')!.outcomes as EventOutcomes;
@@ -457,6 +474,11 @@ describe('AC7: an influence event is announced, decided and attended', () => {
     await s.world.until(() => event().status === 'happening', 90, 1);
     await s.world.advance(2);
     atStart = structuredClone(await outcomes());
+    const square = s.engine.map.locations.find((l) => l.id === 'square')!;
+    onSquareAtStart = s.world
+      .state()
+      .villagers.filter((v) => v.status !== 'sleeping' && isAt(square, v.pos))
+      .map((v) => v.id);
     await s.world.until(() => event().status === 'done', 120, 1);
   }, 300_000);
 
@@ -477,6 +499,7 @@ describe('AC7: an influence event is announced, decided and attended', () => {
   it('attended lists who was there at the start', async () => {
     expect(atStart!.status).toBe('happening');
     expect(atStart!.attended.length).toBeGreaterThanOrEqual(1);
+    expect([...atStart!.attended].sort()).toEqual([...onSquareAtStart].sort());
     expect((await outcomes()).status).toBe('done');
   });
 });
@@ -557,11 +580,16 @@ describe('AC9: rain for 2 game hours swaps outdoor blocks indoors and back', () 
     expect(entry!.outcomes as WeatherOutcomes).toEqual({ startedAt: now, endedAt: now, swaps: moved });
   });
 
-  it('rain that runs out by itself ends at its time and records endedAt', async () => {
+  it('rain that runs out by itself ends at its time, records endedAt and moves the blocks back', async () => {
+    const before = blocks();
+    // Visitors may arrive meanwhile; compare the villagers that were already here.
+    const same = () => Object.fromEntries(Object.entries(blocks()).filter(([v]) => v in before));
     const now = s.world.now();
     expect((await s.post('weather', { weather: 'rain', hours: 1 })).status).toBe(200);
+    expect(same()).not.toEqual(before);
     await s.world.advance(61);
     expect(s.engine.playerWorld.weather.state).toBe('clear');
+    expect(same()).toEqual(before);
     const entries = (await s.log()).entries;
     expect(entries.at(-1)!.outcomes).toMatchObject({ startedAt: now, endedAt: now + 60 });
   });
@@ -595,28 +623,20 @@ describe('the documented local setup (test/fixtures/influence/influence-demo.jso
   const TSX = repoPath('node_modules/.bin/tsx');
   const MAIN = repoPath('src/server/main.ts');
 
-  async function freePort(): Promise<number> {
-    const srv = createServer();
-    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
-    const port = (srv.address() as AddressInfo).port;
-    await new Promise<void>((r) => srv.close(() => r()));
-    return port;
-  }
-
   /**
    * Run main.ts from the repo root (it reads data/) with the fixture, saving to a temp dir instead
-   * of ./saves; resolves once it listens (or exits).
+   * of ./saves, on a port the OS picks (TPP_PORT=0, read back from the startup line); resolves once
+   * it listens (or exits).
    */
   async function run(env: Record<string, string>) {
-    const dir = mkdtempSync(join(tmpdir(), 'tpp-inf-main-'));
+    const dir = tmp('tpp-inf-main-');
     const config = join(dir, 'config.json');
     const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8')) as { persistence: { dir: string } };
     fixture.persistence.dir = join(dir, 'saves');
     writeFileSync(config, JSON.stringify(fixture));
-    const port = await freePort();
     const child = spawn(TSX, [MAIN, '--config', config, '--new'], {
       cwd: repoPath('.'),
-      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? dir, TPP_PORT: String(port), ...env },
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? dir, TPP_PORT: '0', ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -626,15 +646,19 @@ describe('the documented local setup (test/fixtures/influence/influence-demo.jso
     const deadline = Date.now() + 30_000;
     let code: number | null | undefined;
     void exited.then((c) => (code = c));
-    while (code === undefined && !out.includes('influence API at') && Date.now() < deadline) await sleep(50);
+    const listening = () => /influence API at http:\/\/127\.0\.0\.1:(\d+)\//.exec(out);
+    while (code === undefined && !listening() && Date.now() < deadline) await sleep(50);
     return {
-      port,
+      port: Number(listening()?.[1] ?? 0),
       dir,
       output: () => out,
       exitCode: () => code,
       async stop() {
-        if (code === undefined) child.kill('SIGTERM');
+        if (code !== undefined) return;
+        child.kill('SIGTERM');
+        const killer = setTimeout(() => child.kill('SIGKILL'), 5_000);
         await exited;
+        clearTimeout(killer);
       },
     };
   }
@@ -649,6 +673,7 @@ describe('the documented local setup (test/fixtures/influence/influence-demo.jso
   it('starts with INFLUENCE_TOKEN, answers the documented calls, and never logs the token', async () => {
     const p = await run({ INFLUENCE_TOKEN: INFLUENCE_TEST_TOKEN, TPP_DEBUG: '1', TPP_LOG_LEVEL: 'debug' });
     try {
+      expect(p.port).toBeGreaterThan(0);
       expect(p.output()).toContain(`influence API at http://127.0.0.1:${p.port}/api/influence/`);
       const rain = await rawCall(p.port, 'POST', '/api/influence/weather', {
         headers: jsonHeaders(),

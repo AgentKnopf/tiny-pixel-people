@@ -58,10 +58,15 @@ export const jsonHeaders = (token = INFLUENCE_TEST_TOKEN) => ({
   'content-type': 'application/json',
 });
 
-/** Resolves on the response, even if the server drops the socket while the body is still streaming. */
+/**
+ * Resolves on the response, even if the server drops the socket while the body is still streaming.
+ * A socket error with no response within 2 s rejects, so a reset cannot hang the test.
+ */
 export function rawCall(port: number, method: string, path: string, opts: CallOptions = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
+    let responded = false;
     const req = request({ host: '127.0.0.1', port, method, path, headers: opts.headers ?? {} }, (res) => {
+      responded = true;
       let raw = '';
       res.on('data', (c: Buffer) => (raw += c));
       const done = () =>
@@ -76,7 +81,9 @@ export function rawCall(port: number, method: string, path: string, opts: CallOp
       res.on('aborted', done);
     });
     req.on('error', (err) => {
+      // A reset while writing a big body can arrive just before the response is parsed.
       if (!req.destroyed || !('code' in err)) reject(err);
+      else setTimeout(() => responded || reject(err), 2_000);
     });
     const body = opts.body;
     if (typeof body === 'string') req.end(body);

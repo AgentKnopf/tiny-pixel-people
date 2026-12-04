@@ -2,11 +2,13 @@
  * TASK-18 I8, AC12 (specs/influence-api-v2.md §9, §11): six influences in one game day, three of
  * them notes read in the evening, leave the share of next-day plans that come from the model where
  * a day without influences has it. The model is slow and has one slot, and the clock is paced in
- * real time, so tomorrow's plans really compete with note replies for the model.
+ * real time, so tomorrow's plans and note replies wait for the same slot. Runs in the serial perf
+ * project because the pacing is wall-clock.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MockChatProvider } from '../../src/server/llm/providers/mock.ts';
 import type { LlmTask } from '../../src/server/llm/types.ts';
+import type { NoteOutcomes } from '../../src/shared/influence.ts';
 import { isAwakeAt } from '../../src/server/sim/plan.ts';
 import { at } from '../../src/shared/time.ts';
 import type { GameMinutes, VillagerId } from '../../src/shared/types.ts';
@@ -27,7 +29,9 @@ interface Run {
   /** Day-1 plan source per resident. */
   sources: Map<VillagerId, string>;
   /** Every model task enqueued, in order, with the game time and queue priority. */
-  enqueued: { task: LlmTask; at: GameMinutes; priority: number | undefined }[];
+  enqueued: { task: LlmTask; at: GameMinutes; priority: number | undefined; load: number }[];
+  /** When each note influence was read (game minutes), from the influence log at the end. */
+  notesReadAt: (number | null)[];
   accepted: string[];
   refused: string[];
   /** 503 busy answers that were retried. */
@@ -36,8 +40,6 @@ interface Run {
 
 /** Returns false to be tried again a game minute later (503 busy). */
 type Step = { at: GameMinutes; send: (s: InfluenceServer) => Promise<boolean> };
-/** How long a refused influence is retried, like a caller that backs off on 503. */
-const RETRY_MINUTES = 120;
 
 async function day(plan: (run: Run) => Step[]): Promise<Run> {
   const provider = new MockChatProvider('mock');
@@ -51,23 +53,32 @@ async function day(plan: (run: Run) => Step[]): Promise<Run> {
     embeddings: false,
     config: { llm: { concurrency: 1 }, sim: { wakeUpTimeoutSec: 0 } },
   });
-  const run: Run = { sources: new Map(), enqueued: [], accepted: [], refused: [], busy: 0 };
+  const run: Run = { sources: new Map(), enqueued: [], notesReadAt: [], accepted: [], refused: [], busy: 0 };
   const queue = (
     s.engine as unknown as {
-      queue: { enqueue: (r: { task: LlmTask }, o?: { priority?: number }) => unknown };
+      queue: {
+        enqueue: (r: { task: LlmTask }, o?: { priority?: number }) => unknown;
+        stats: () => { queued: number; running: number };
+      };
     }
   ).queue;
   const enqueue = queue.enqueue.bind(queue);
   queue.enqueue = (req, opts) => {
-    run.enqueued.push({ task: req.task, at: s.world.now(), priority: opts?.priority });
+    const { queued, running } = queue.stats();
+    run.enqueued.push({
+      task: req.task,
+      at: s.world.now(),
+      priority: opts?.priority,
+      load: queued + running,
+    });
     return enqueue(req, opts);
   };
   const pending = plan(run).sort((a, b) => a.at - b.at);
   try {
     while (s.world.now() < END) {
       for (const step of pending.filter((p) => p.at <= s.world.now())) {
-        if ((await step.send(s)) || s.world.now() >= step.at + RETRY_MINUTES)
-          pending.splice(pending.indexOf(step), 1);
+        // A 503 is retried every game minute until the end, like a caller that backs off.
+        if (await step.send(s)) pending.splice(pending.indexOf(step), 1);
       }
       await s.world.advance(1, { chunk: 1 });
       await sleep(PACE_MS);
@@ -76,6 +87,9 @@ async function day(plan: (run: Run) => Step[]): Promise<Run> {
       if (s.world.profile(v.id).transient) continue;
       run.sources.set(v.id, v.plan?.day === 1 ? v.plan.source : 'none');
     }
+    run.notesReadAt = (await s.log()).entries
+      .filter((e) => e.endpoint === 'note')
+      .map((e) => (e.outcomes as NoteOutcomes).readAt ?? null);
   } finally {
     await s.close();
   }
@@ -161,7 +175,15 @@ describe('AC12: next-day plans with six influences', () => {
     expect(infl.refused).toEqual([]);
     expect(infl.accepted).toHaveLength(6);
     expect(infl.accepted.filter((a) => a.startsWith('note'))).toHaveLength(3);
-    expect(infl.enqueued.some((e) => e.task === 'note.reply')).toBe(true);
+  });
+
+  it('the three notes are read in the evening, before day 1', () => {
+    expect(infl.notesReadAt).toHaveLength(3);
+    for (const t of infl.notesReadAt) {
+      expect(t).not.toBeNull();
+      expect(t!).toBeGreaterThanOrEqual(at(0, '19:30'));
+      expect(t!).toBeLessThan(at(1, '00:00'));
+    }
   });
 
   it('every resident has a plan for day 1 in both runs', () => {
@@ -170,15 +192,25 @@ describe('AC12: next-day plans with six influences', () => {
   });
 
   it('the share of day-1 plans from the model is the same as without influences', () => {
+    expect(share(base)).toBeGreaterThan(0);
     expect(share(infl)).toBeGreaterThanOrEqual(share(base));
   });
 
   it("evening note replies queue below tomorrow's plans", () => {
     const replies = infl.enqueued.filter((e) => e.task === 'note.reply');
     const tomorrow = infl.enqueued.filter(
-      (e) => e.task === 'plan.day' && e.at >= at(0, '18:00') && e.at < at(1, '00:00'),
+      (e) => e.task === 'plan.day' && e.at >= at(0, '18:00') && e.at < END,
     );
     expect(replies.length).toBeGreaterThanOrEqual(1);
+    expect(tomorrow.length).toBeGreaterThan(0);
     for (const r of replies) for (const p of tomorrow) expect(r.priority!).toBeLessThan(p.priority!);
+  });
+
+  it("tomorrow's plans and note replies compete: some plan is queued while the model is busy after a reply is queued", () => {
+    const firstReply = infl.enqueued.find((e) => e.task === 'note.reply')!;
+    const contended = infl.enqueued.filter(
+      (e) => e.task === 'plan.day' && e.at >= firstReply.at && e.at < END && e.load > 0,
+    );
+    expect(contended.length).toBeGreaterThan(0);
   });
 });
