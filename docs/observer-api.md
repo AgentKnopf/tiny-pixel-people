@@ -161,7 +161,8 @@ time, location, location_name, asked_by, status }] }`. `stage` is `crush`, `dati
 ### `GET /api/agents/{id}/memories?limit=50&since=&kind=`
 
 Newest first: `[{ id, ts, tick, day, time, kind, raw_kind, importance, text, archived?, influence_id? }]`.
-`influence_id` marks a thought added through the [influence API](influence-api.md) (a nudge).
+`influence_id` marks a memory added through the [influence API](influence-api.md): the rumour a
+villager was told, or a nudged thought.
 
 - `limit`: default 50, max 500.
 - `kind`: `observation`, `reflection`, `plan`, `chat` or `note` (comma-separated for several).

@@ -42,7 +42,8 @@ acceptance tests start the server with this file, so this setup is what they che
 Start the server from the repo root:
 
 ```sh
-INFLUENCE_TOKEN=docs-example-token-0123456789abcdef npx tsx src/server/main.ts --config test/fixtures/influence/influence-demo.json
+export INFLUENCE_TOKEN=docs-example-token-0123456789abcdef
+npx tsx src/server/main.ts --config test/fixtures/influence/influence-demo.json
 ```
 
 With `loadOnStart: false` every start is a new village. With a normal config, add `--new` to start
@@ -55,12 +56,12 @@ influence API at http://127.0.0.1:3123/api/influence/ (local clients, bearer tok
 Use your own long random token for anything but a test, for example from `openssl rand -hex 32`.
 The token is never logged, echoed or sent to the browser.
 
-| Key                    | Default | Meaning                                                                      |
-| ---------------------- | ------- | ---------------------------------------------------------------------------- |
-| `influence.enabled`    | `false` | Serve the influence API.                                                     |
-| `influence.token`      | `""`    | Bearer token; `INFLUENCE_TOKEN` overrides it. Required when enabled.         |
-| `influence.perGameDay` | `6`     | Accepted influences per game day, all endpoints together, 0–1000. `0`: none. |
-| `influence.logMax`     | `500`   | Influence log entries kept in the save, 50–5000; the oldest are dropped.     |
+| Key                    | Default | Meaning                                                                          |
+| ---------------------- | ------- | -------------------------------------------------------------------------------- |
+| `influence.enabled`    | `false` | Serve the influence API.                                                         |
+| `influence.token`      | `""`    | Bearer token; `INFLUENCE_TOKEN` overrides it. Required when enabled.             |
+| `influence.perGameDay` | `6`     | Accepted influences per game day, all endpoints together, 0–1000. `0`: no limit. |
+| `influence.logMax`     | `500`   | Influence log entries kept in the save, 50–5000; the oldest are dropped.         |
 
 The influence API is served on the game server port only, never on the separate observer listener
 (`observer.port`). There is no `allowRemote`: it only accepts loopback clients (`127.0.0.0/8`,
@@ -93,9 +94,11 @@ it in the observer API: `originId` (rumour), `noteId` (note), `eventId` (event),
 
 ## Endpoints
 
-The examples use these shell variables:
+The server keeps the terminal busy, so run the examples in a second one. Set these shell variables
+there first; `INFLUENCE_TOKEN` must be the same token the server was started with:
 
 ```sh
+export INFLUENCE_TOKEN=docs-example-token-0123456789abcdef
 B=http://127.0.0.1:3123
 AUTH="Authorization: Bearer $INFLUENCE_TOKEN"
 J="Content-Type: application/json"
@@ -296,26 +299,28 @@ Influence ids are never written into a prompt.
 Requests are checked in this order; the first failing check answers. Error bodies are JSON with an
 `error` field.
 
-| Status | When                                                                     | Example body or header                                                             |
-| ------ | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `403`  | The `Host` header doesn't name this server                               | `{ "error": "Unknown Host header." }`                                              |
-| `404`  | API disabled (every `/api/influence/*` path and method), or unknown path | `{ "error": "Not found" }`                                                         |
-| `405`  | Wrong method (`GET` on a `POST` path, `OPTIONS`, …)                      | `Allow: POST`, `{ "error": "Use POST." }`                                          |
-| `403`  | Client is not on this machine                                            | `{ "error": "The influence API only accepts local clients." }`                     |
-| `401`  | Missing or wrong token (checked before the body is read)                 | `WWW-Authenticate: Bearer`, `{ "error": "Missing or wrong bearer token." }`        |
-| `415`  | `Content-Type` is not `application/json`                                 | `{ "error": "Content-Type must be application/json." }`                            |
-| `413`  | Body over 4096 bytes                                                     | `{ "error": "Body over 4096 bytes." }`                                             |
-| `408`  | Body not received within 5 seconds                                       | `{ "error": "Body not received in time." }`                                        |
-| `400`  | Not JSON, wrong field type or range, unknown field, bad text             | `{ "error": "body: Unrecognized key: \"from\"" }`                                  |
-| `422`  | Unknown villager or location, bad time, place closed, forged signature   | `{ "error": "invalid", "field": "agent", "message": "Unknown villager \"zed\"." }` |
-| `409`  | Target asleep                                                            | `{ "error": "asleep", "wakesAt": <tick> }`                                         |
-| `409`  | State conflict                                                           | `already_raining`, `not_raining`, `event_pending`, `board_full`                    |
-| `503`  | Village overloaded                                                       | `{ "error": "busy" }`                                                              |
-| `429`  | Day budget used up                                                       | `{ "error": "limit", "resetsAtTick": 1440 }`                                       |
-| `200`  | Accepted                                                                 | `{ "id": "inf_1", "tick": …, "refs": { … } }`                                      |
+| Status | When                                                                                | Example body or header                                                             |
+| ------ | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `403`  | The `Host` header doesn't name this server                                          | `{ "error": "Unknown Host header." }`                                              |
+| `404`  | API disabled (every `/api/influence/*` path and method), or unknown path            | `{ "error": "Not found" }`                                                         |
+| `405`  | Wrong method (`GET` on a `POST` path, `OPTIONS`, …)                                 | `Allow: POST`, `{ "error": "Use POST." }`                                          |
+| `403`  | Client is not on this machine                                                       | `{ "error": "The influence API only accepts local clients." }`                     |
+| `401`  | Missing or wrong token (checked before the body is read)                            | `WWW-Authenticate: Bearer`, `{ "error": "Missing or wrong bearer token." }`        |
+| `415`  | `Content-Type` is not `application/json`                                            | `{ "error": "Content-Type must be application/json." }`                            |
+| `413`  | Body over 4096 bytes                                                                | `{ "error": "Body over 4096 bytes." }`                                             |
+| `408`  | Body not received within 5 seconds                                                  | `{ "error": "Body not received in time." }`                                        |
+| `400`  | Not JSON, unknown field, wrong type or range, text empty or too long after cleaning | `{ "error": "body: Unrecognized key: \"from\"" }`                                  |
+| `422`  | Unknown villager or place, no door, closed place, bad time, forged signature        | `{ "error": "invalid", "field": "agent", "message": "Unknown villager \"zed\"." }` |
+| `409`  | Target asleep                                                                       | `{ "error": "asleep", "wakesAt": <tick> }`                                         |
+| `409`  | State conflict                                                                      | `already_raining`, `not_raining`, `event_pending`, `board_full`                    |
+| `503`  | Village overloaded                                                                  | `{ "error": "busy" }`                                                              |
+| `429`  | Day budget used up                                                                  | `{ "error": "limit", "resetsAtTick": 1440 }`                                       |
+| `200`  | Accepted                                                                            | `{ "id": "inf_1", "tick": …, "refs": { … } }`                                      |
 
-`422` names the field at fault in `field` (`to`, `agent`, `location`, `time`, `minutes`, `source`,
-`signed`). `wakesAt` is the tick when the villager next wakes up.
+`422` names the field at fault in `field`: `to`, `agent`, `location`, `time` or `signed`. Type, range and
+text problems (for example `source`, `minutes`, `hours`, `weather`, a `time` that is not `HH:MM`, an
+empty `title` or a `text` that is too long) are `400`, with the field named in the message, such as
+`{ "error": "\"text\" is longer than 300 characters after cleaning" }`. `wakesAt` is the tick when the villager next wakes up.
 
 Refused requests are written to the server log with endpoint and status only, never the body or
 the token.
@@ -325,7 +330,8 @@ the token.
 - **Town log:** each accepted influence adds one `influence` entry to `/api/events`, with
   `data: { influenceId, endpoint }` and text ending in `[influence]`, for example
   `A passerby told Laude a rumour: Franzi asked whether the post office is open late. [influence]`.
-- **Memories:** the nudge memory has `influence_id` in `/api/agents/{id}/memories`.
+- **Memories:** memories added by a rumour (kind `chat`, `raw_kind` `heard`) or a nudge (kind
+  `observation`) have `influence_id` in `/api/agents/{id}/memories`.
 - **Notes:** an influence note has `anonymous: true` and, when signed, `signature` in `/api/notes`.
   Its `from` is `player`.
 - **Stats:** `/api/stats` has `influence` (the day budget), or `null` when the API is off.
@@ -335,6 +341,7 @@ The observer API itself stays read-only; see the [observer API](observer-api.md)
 ## Example session
 
 ```sh
+export INFLUENCE_TOKEN=docs-example-token-0123456789abcdef
 B=http://127.0.0.1:3123
 AUTH="Authorization: Bearer $INFLUENCE_TOKEN"
 J="Content-Type: application/json"

@@ -598,7 +598,12 @@ announce an event on the notice board, put a quiet thought in a villager's head,
 rain. It is off until you turn it on with `influence.enabled: true` and a long token:
 
 ```sh
-INFLUENCE_TOKEN=<at least 32 characters, no spaces> npm start
+# terminal 1
+export INFLUENCE_TOKEN=<at least 32 characters, no spaces>
+npm start
+
+# terminal 2: export the same token first
+export INFLUENCE_TOKEN=<the same token>
 curl -s -X POST http://127.0.0.1:3000/api/influence/weather \
   -H "Authorization: Bearer $INFLUENCE_TOKEN" -H "Content-Type: application/json" \
   -d '{"weather":"rain","hours":2}'
