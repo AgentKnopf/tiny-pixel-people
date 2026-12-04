@@ -1,0 +1,7 @@
+{
+  "llm": { "provider": "mock", "model": "mock" },
+  "embeddings": { "provider": "none" },
+  "server": { "host": "127.0.0.1", "port": 3123 },
+  "persistence": { "dir": "./saves/influence-demo", "loadOnStart": false, "autosaveGameMinutes": 0 },
+  "influence": { "enabled": true }
+}
