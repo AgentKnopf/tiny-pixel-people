@@ -189,8 +189,9 @@ curl -s -X POST $B/api/influence/nudge -H "$AUTH" -H "$J" \
 
 The thought becomes a quiet memory (kind `observation`, importance 3). That is too low to be
 gossiped or to trigger a re-plan on its own. It can only shape a plan made **after** it, when the
-villager recalls it. Tomorrow's plan is made about 90 game minutes before bedtime or overnight, so
-a nudge sent later than that usually shows up the day after.
+villager recalls it. Tomorrow's plan is asked for from 240 game minutes (4 game hours) before the
+villager's bedtime, or overnight when the village was too busy in the evening. A nudge sent after
+that plan is made usually only shapes the plan for the day after.
 
 ### `POST /api/influence/weather`
 
@@ -320,10 +321,13 @@ Requests are checked in this order; the first failing check answers. Error bodie
 `422` names the field at fault in `field`: `to`, `agent`, `location`, `time` or `signed`. Type, range and
 text problems (for example `source`, `minutes`, `hours`, `weather`, a `time` that is not `HH:MM`, an
 empty `title` or a `text` that is too long) are `400`, with the field named in the message, such as
-`{ "error": "\"text\" is longer than 300 characters after cleaning" }`. `wakesAt` is the tick when the villager next wakes up.
+`{ "error": "\"text\" is longer than 300 characters after cleaning" }`. `wakesAt` is the tick when
+the villager next wakes up.
 
-Refused requests are written to the server log with endpoint and status only, never the body or
-the token.
+Refused requests are written to the server log at info level, without the body or the token.
+Refusals by the HTTP checks log method, path and status
+(`POST /api/influence/rumour: refused 401`); refusals decided by the game log the endpoint, status
+and error id (`rumour: refused 409 asleep`).
 
 ## In the observer API and the game
 
