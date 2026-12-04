@@ -2,6 +2,8 @@
  * TASK-18 I8: the whole influence API (specs/influence-api-v2.md AC1-AC11) through real HTTP on
  * seeded worlds with the mock provider, plus the documented local setup (a real `main.ts` process
  * with test/fixtures/influence/influence-demo.json). AC12 is measured in influence-perf.test.ts.
+ * The 408 slow-body timeout stays covered at unit level (test/unit/influence-http.test.ts) rather
+ * than waiting out a real timeout here.
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,6 +37,8 @@ import {
 import { awake, sleep, type TestWorld } from '../helpers/world.ts';
 
 const PLAYER_NAME = 'Kestrel';
+/** A plain memory added next to each influence, so the importance.rate checks have a positive control. */
+const CONTROL = { kind: 'conversation', text: 'Ben told me the mill wheel is squeaking again' } as const;
 const PATHS = ['rumour', 'note', 'event', 'nudge', 'weather', 'log'].map((p) => `/api/influence/${p}`);
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
@@ -171,6 +175,10 @@ describe('AC3 and AC4: access and status order over HTTP (default limit 6)', () 
     expect(get.headers.allow).toBe('POST');
     const options = await s.call('OPTIONS', '/api/influence/weather', { headers: authHeaders() });
     expect(options.status).toBe(405);
+    expect(options.headers.allow).toBe('POST');
+    const postLog = await s.call('POST', '/api/influence/log', { headers: jsonHeaders(), body: '{}' });
+    expect(postLog.status).toBe(405);
+    expect(postLog.headers.allow).toBe('GET, HEAD');
     expect(
       (await s.post('weather', { weather: 'clear' }, { ...authHeaders(), 'content-type': 'text/plain' }))
         .status,
@@ -186,7 +194,9 @@ describe('AC3 and AC4: access and status order over HTTP (default limit 6)', () 
     expect(unknown.status).toBe(422);
     expect(unknown.json()).toMatchObject({ error: 'invalid', field: 'agent' });
     const event = { title: 'Lantern walk', text: 'Bring a lantern.', location: 'square' };
-    expect((await s.post('event', { ...event, time: '09:00' })).json()).toMatchObject({ field: 'time' });
+    const past = await s.post('event', { ...event, time: '09:00' });
+    expect(past.status).toBe(422);
+    expect(past.json()).toMatchObject({ error: 'invalid', field: 'time' });
     const house = s.engine.map.locations.find((l) => l.kind === 'house')!.id;
     const home = await s.post('event', { ...event, location: house, time: '11:00' });
     expect(home.status).toBe(422);
@@ -292,6 +302,7 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
     if (r.status !== 200) throw new Error(`rumour refused: ${r.status} ${r.body}`);
     ({ id } = r.json<{ id: string }>());
     originId = r.json<{ refs: { originId: string } }>().refs.originId;
+    s.engine.mind(A)!.observe({ ...CONTROL, at: s.world.now() });
     expect(s.world.command({ type: 'player.pairTalk', aId: A, bId: B })).toEqual([]);
     const spread = () =>
       s.engine.townLog
@@ -305,6 +316,8 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
         s.world.memories(v.id).filter((m) => m.meta.originId === originId || m.text.includes('cherry pie')),
       );
     entry = entryOf<'rumour'>((await s.log()).entries, id);
+    // Ratings are batched for up to 30 game minutes; let the control's batch go out.
+    await s.world.advance(40);
   }, 300_000);
 
   it("A's memory has the influence id, importance 7 and the source label, with the cleaned text", () => {
@@ -325,6 +338,8 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
     );
   });
 
+  // AC10 is about memories the influence creates (the rumour and what gossip carries on); a
+  // villager may still legitimately remember meeting the avatar by name elsewhere.
   it("no villager memory of the rumour, the Keep included, contains the player's name", () => {
     expect(carried.filter((m) => m.villagerId === B && m.kind === 'heard').length).toBeGreaterThanOrEqual(1);
     expect(carried.filter((m) => m.text.includes(PLAYER_NAME)).map((m) => m.text)).toEqual([]);
@@ -350,8 +365,17 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
     expect(about.some((p) => p.includes(CLEAN))).toBe(true);
   });
 
-  it('the influence memory is never sent to importance.rate', () => {
-    expect(prompts.filter((p) => p.startsWith('importance.rate') && p.includes('cherry pie'))).toEqual([]);
+  it('the influence memory and its retellings are never sent to importance.rate', () => {
+    const rated = prompts
+      .filter((p) => p.startsWith('importance.rate'))
+      .flatMap((p) => p.split('\n').filter((l) => /^\d+\. /.test(l)))
+      .map((l) => l.replace(/^\d+\. /, ''));
+    // Positive control: a plain memory added at the same time is rated, so the filter is not over nothing.
+    expect(rated.filter((l) => l.includes('mill wheel')).length).toBeGreaterThan(0);
+    expect(carried.filter((m) => m.kind === 'heard').length).toBeGreaterThanOrEqual(2);
+    // Any rated line quoting the rumour must be the summary of the talk that carried it (a plain
+    // conversation memory, rated like any other), never A's memory or a retelling.
+    expect(rated.filter((l) => l.includes('cherry pie') && !l.startsWith('Talked with '))).toEqual([]);
   });
 });
 
@@ -522,6 +546,7 @@ describe('AC8: a nudge is a quiet, tagged observation that a later plan can draw
     });
     if (r.status !== 200) throw new Error(`nudge refused: ${r.status} ${r.body}`);
     ({ id } = r.json<{ id: string }>());
+    s.engine.mind(target)!.observe({ ...CONTROL, at: s.world.now() });
     const done = async () => entryOf<'nudge'>((await s.log()).entries, id)?.outcomes.planAfter !== undefined;
     for (let i = 0; i < 30 && !(planned = await done()); i++) await s.world.advance(60);
     entry = entryOf<'nudge'>((await s.log()).entries, id);
@@ -545,6 +570,9 @@ describe('AC8: a nudge is a quiet, tagged observation that a later plan can draw
       expect(p).not.toMatch(/inf_\d/);
       expect(p.toLowerCase()).not.toContain('nudge');
     }
+    expect(
+      prompts.filter((p) => p.startsWith('importance.rate') && p.includes('mill wheel')).length,
+    ).toBeGreaterThan(0);
     expect(prompts.filter((p) => p.startsWith('importance.rate') && p.includes('pink house'))).toEqual([]);
   });
 });
@@ -709,6 +737,19 @@ describe('the documented local setup (test/fixtures/influence/influence-demo.jso
 });
 
 describe('AC3: no CORS headers on any response', () => {
+  it('a browser preflight from a foreign origin gets no CORS headers', async () => {
+    const s = await boot({ villagers: 4, seed: 42, startAt: '10:00' });
+    const r = await s.call('OPTIONS', '/api/influence/rumour', {
+      headers: {
+        origin: 'http://evil.example',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'authorization, content-type',
+      },
+    });
+    expect(r.status, r.body).toBeGreaterThanOrEqual(400);
+    expect(Object.keys(r.headers).filter((h) => h.startsWith('access-control-'))).toEqual([]);
+  });
+
   it('none of the responses in this file carry an access-control header', () => {
     const replies = [...allReplies, ...servers.flatMap((s) => s.replies)];
     expect(replies.length).toBeGreaterThan(50);
