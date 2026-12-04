@@ -39,6 +39,7 @@ This guide assumes the game is running. If it isn't, see the [README](../README.
 - [Saving and loading](#saving-and-loading)
 - [When the model is slow](#when-the-model-is-slow)
 - [Watching from another program](#watching-from-another-program-observer-api)
+- [Nudging the town from another program](#nudging-the-town-from-another-program-influence-api)
 - [Tips](#tips)
 
 ## The screen
@@ -588,6 +589,25 @@ asks the model anything. It only answers programs on your own computer; to requi
 start the game with `OBSERVER_TOKEN=some-secret npm start` and send
 `Authorization: Bearer some-secret`. Every endpoint, field and setting is described in the
 [observer API reference](observer-api.md).
+
+## Nudging the town from another program (influence API)
+
+A second, separate API lets a program on your computer nudge the village instead of only watching
+it. It can tell a villager a rumour ("A passerby told me…"), leave an anonymous note on a door,
+announce an event on the notice board, put a quiet thought in a villager's head, or start and stop
+rain. It is off until you turn it on with `influence.enabled: true` and a long token:
+
+```sh
+INFLUENCE_TOKEN=<at least 32 characters, no spaces> npm start
+curl -s -X POST http://127.0.0.1:3000/api/influence/weather \
+  -H "Authorization: Bearer $INFLUENCE_TOKEN" -H "Content-Type: application/json" \
+  -d '{"weather":"rain","hours":2}'
+```
+
+Villagers only ever see the in-world side: a passerby, a note signed "the crow", a notice. The town
+log is honest: every influence shows up there with `[influence]` at the end. By default you get six
+influences per game day. Every endpoint, limit and error is described in the
+[influence API reference](influence-api.md).
 
 ## When the model is slow
 
