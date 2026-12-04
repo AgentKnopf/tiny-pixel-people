@@ -83,6 +83,7 @@ import {
   type WakeWindow,
 } from './planning.ts';
 import { isNewsworthy, selectNews, newsText } from './gossip.ts';
+import { flattenForPrompt } from './prompts/common.ts';
 import { planDayPrompt, planRevisePrompt } from './prompts/plan.ts';
 import {
   daySummaryPrompt,
@@ -1903,7 +1904,7 @@ export class Mind implements VillagerMind {
       this.addMemory({
         kind: 'note',
         at: now,
-        text: `I found a note on my door from ${author}: "${note.text.slice(0, 300)}"`,
+        text: `I found a note on my door from ${author}: "${flattenForPrompt(note.text).slice(0, 300)}"`,
         importance: 8,
         // originId = note id, so rumor tracking can start from the note without knowing memory ids.
         meta: { noteId: note.id, originId: note.id, heardFrom: note.authorId },

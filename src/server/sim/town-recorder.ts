@@ -13,11 +13,16 @@ import {
   type VisitorInfo,
 } from '../../shared/types.ts';
 import { Mind } from '../cognition/mind.ts';
+import { flattenForPrompt } from '../cognition/prompts/common.ts';
 import type { Engine } from './engine.ts';
 import type { TownLog } from './town-log.ts';
 import { locationById } from './world.ts';
 
-const clip = (s: string, n = 160) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** Log lines are one line; a letter keeps its paragraphs only in the letter itself. */
+const clip = (s: string, n = 160) => {
+  const t = flattenForPrompt(s);
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
 
 function planSignature(p: DayPlan): string[] {
   return p.blocks.map((b) => `${b.start}|${b.locationId}|${b.activity}`);

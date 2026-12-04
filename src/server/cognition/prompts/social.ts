@@ -1,5 +1,5 @@
 import type { ConversationMessage, Memory, VillagerProfile } from '../../../shared/types.ts';
-import { lines, memoryLines, systemFor } from './common.ts';
+import { flattenForPrompt, lines, memoryLines, systemFor } from './common.ts';
 
 export interface TurnPromptInput {
   profile: VillagerProfile;
@@ -25,7 +25,7 @@ export function transcriptLines(
   t: readonly ConversationMessage[],
   names: Readonly<Record<string, string>>,
 ): string {
-  return t.map((m) => `${names[m.speakerId] ?? m.speakerId}: ${m.text}`).join('\n');
+  return t.map((m) => `${names[m.speakerId] ?? m.speakerId}: ${flattenForPrompt(m.text)}`).join('\n');
 }
 
 export function convoTurnPrompt(i: TurnPromptInput): { system: string; user: string } {
@@ -38,9 +38,10 @@ export function convoTurnPrompt(i: TurnPromptInput): { system: string; user: str
       `You are secretly sweet on ${i.partnerName} and very shy around them: keep it short, a little awkward and kind.`,
     i.news.length > 0 &&
       (i.turn <= 1
-        ? `Tell ${i.partnerName} this news in your own words: ${i.news[0]}`
-        : `News you might share (mention one naturally if it fits):\n${i.news.map((n) => `- ${n}`).join('\n')}`),
-    i.justHeard && `${i.partnerName} just told you: ${i.justHeard} React to it and repeat the key detail.`,
+        ? `Tell ${i.partnerName} this news in your own words: ${flattenForPrompt(i.news[0]!)}`
+        : `News you might share (mention one naturally if it fits):\n${i.news.map((n) => `- ${flattenForPrompt(n)}`).join('\n')}`),
+    i.justHeard &&
+      `${i.partnerName} just told you: ${flattenForPrompt(i.justHeard)} React to it and repeat the key detail.`,
     i.transcript.length > 0
       ? `Conversation so far:\n${transcriptLines(i.transcript, i.names)}`
       : `You speak first. Greet ${i.partnerName}.`,
@@ -60,7 +61,7 @@ export interface SummarizePromptInput {
 
 export function convoSummarizePrompt(i: SummarizePromptInput): { system: string; user: string } {
   const offered = i.offered.length
-    ? `News that was available (index: by whom: text):\n${i.offered.map((o, n) => `${n}: ${i.names[o.by] ?? o.by}: ${o.text}`).join('\n')}`
+    ? `News that was available (index: by whom: text):\n${i.offered.map((o, n) => `${n}: ${i.names[o.by] ?? o.by}: ${flattenForPrompt(o.text)}`).join('\n')}`
     : '';
   const user = lines(
     `Conversation between ${i.a.name} (A) and ${i.b.name} (B):\n${transcriptLines(i.transcript, i.names)}`,

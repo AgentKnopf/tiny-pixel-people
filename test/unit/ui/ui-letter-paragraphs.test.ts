@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 /** TASK-29 (I9): letters keep their paragraphs on screen, as text, in all four places and the Keep. */
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientMessage, HelloMessage } from '../../../src/shared/protocol.ts';
 import { PLAYER_ID, type KeepEntry, type Letter, type Location } from '../../../src/shared/types.ts';
@@ -141,7 +142,10 @@ describe('letter paragraphs (TASK-29)', () => {
   });
 
   it('the stylesheet keeps line breaks in letter bodies and Keep entries', () => {
-    const css = readFileSync(new URL('../../../src/client/styles.css', import.meta.url), 'utf8');
+    const css = readFileSync(join(process.cwd(), 'src/client/styles.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
     const rule = /([^{}]+)\{[^}]*white-space:\s*pre-line[^}]*\}/g;
     const selectors = [...css.matchAll(rule)].flatMap((m) => m[1]!.split(',').map((s) => s.trim()));
     expect(selectors).toContain('.note-body');

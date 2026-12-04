@@ -1,6 +1,14 @@
 import { formatClock } from '../../../shared/time.ts';
 import type { Memory, VillageEvent, VillagerProfile } from '../../../shared/types.ts';
-import { JSON_RULE, lines, locationLines, memoryLines, persona, systemFor } from './common.ts';
+import {
+  flattenForPrompt,
+  JSON_RULE,
+  lines,
+  locationLines,
+  memoryLines,
+  persona,
+  systemFor,
+} from './common.ts';
 import type { Location } from '../../../shared/types.ts';
 
 export function importancePrompt(
@@ -97,7 +105,7 @@ export function noteReplyPrompt(
   return {
     system: systemFor(p),
     user: lines(
-      `You found a note on your door from ${author}: "${note}"`,
+      `You found a note on your door from ${author}: "${flattenForPrompt(note)}"`,
       `Relevant memories:\n${memoryLines(memories, false, 5)}`,
       `Write a short reply (1-3 sentences) to pin on your door. Address what the note says directly and mention its topic.`,
       `Example: {"reply":"Thank you for asking about my roses! Come by on Saturday and I'll show you."}`,
