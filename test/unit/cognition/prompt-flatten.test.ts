@@ -250,3 +250,58 @@ describe('captured mock-provider prompts (TASK-29)', () => {
     for (const m of v.minds.get('ben')!.memory.all()) expect(m.text).not.toMatch(BREAKS);
   });
 });
+
+describe('a model letter reply that cleans to nothing (TASK-29 review)', () => {
+  it('falls back to the template reply once, so the letter is still answered', async () => {
+    const provider = new MockChatProvider();
+    provider.setScript('letter.reply', () => 'Assistant:');
+    const v = createTestVillage({ start: at(0, '12:00'), provider });
+    await v.advanceTo(at(0, '12:01'));
+    const world = v.worlds.get('mia')!;
+    const send = world.sendLetter!.bind(world);
+    const tried: string[] = [];
+    // Like the post office: text that cleans to nothing is refused.
+    world.sendLetter = (to, text, opts) => {
+      tried.push(text);
+      return cleanText(text, 500, { paragraphs: true }).ok ? send(to, text, opts) : null;
+    };
+    const mia = v.minds.get('mia')!;
+    mia.onLetterRead(v.view('mia'), letter('Hi!', v.time.now));
+    await v.queue.drain();
+    expect(v.queue.count('letter.reply')).toBe(1);
+    expect(tried).toHaveLength(2);
+    expect(v.letters).toHaveLength(1);
+    expect(v.letters[0]).toMatchObject({
+      from: 'mia',
+      to: 'player',
+      replyTo: 'L-player-mia',
+      source: 'fallback',
+    });
+    expect(v.letters[0]!.text).toContain('Hi!');
+    const wrote = mia.memory.all().find((m) => m.text.startsWith('I wrote back'))!;
+    expect(wrote.text).toContain(v.letters[0]!.text);
+  });
+
+  it('gives up after the fallback is refused too, without retrying', async () => {
+    const provider = new MockChatProvider();
+    provider.setScript('letter.reply', () => 'Assistant:');
+    const v = createTestVillage({ start: at(0, '12:00'), provider });
+    await v.advanceTo(at(0, '12:01'));
+    const world = v.worlds.get('mia')!;
+    let calls = 0;
+    world.sendLetter = () => {
+      calls++;
+      return null;
+    };
+    v.minds.get('mia')!.onLetterRead(v.view('mia'), letter('Hi!', v.time.now));
+    await v.queue.drain();
+    expect(calls).toBe(2);
+    expect(v.queue.count('letter.reply')).toBe(1);
+    expect(
+      v.minds
+        .get('mia')!
+        .memory.all()
+        .some((m) => m.text.startsWith('I wrote back')),
+    ).toBe(false);
+  });
+});
