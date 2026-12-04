@@ -24,23 +24,25 @@ printable ASCII characters with no spaces; otherwise the server refuses to start
 influence.token: must be at least 32 printable ASCII characters without spaces when influence.enabled is true (set INFLUENCE_TOKEN)
 ```
 
-A small config for trying the API with the mock model (no model server needed), on port 3123 and
-with its own save folder:
+The repo has a ready-made config for trying the API with the mock model (no model server needed),
+on port 3123, saving to `saves/influence-demo/`:
+[`test/fixtures/influence/influence-demo.json`](../test/fixtures/influence/influence-demo.json). The
+acceptance tests start the server with this file, so this setup is what they check:
 
 ```json
 {
   "llm": { "provider": "mock", "model": "mock" },
   "embeddings": { "provider": "none" },
   "server": { "host": "127.0.0.1", "port": 3123 },
-  "persistence": { "dir": "/tmp/tpp-influence-demo/saves", "loadOnStart": false },
+  "persistence": { "dir": "./saves/influence-demo", "loadOnStart": false, "autosaveGameMinutes": 0 },
   "influence": { "enabled": true }
 }
 ```
 
-Save it as `influence-demo.json` and start the server:
+Start the server from the repo root:
 
 ```sh
-INFLUENCE_TOKEN=docs-example-token-0123456789abcdef npx tsx src/server/main.ts --config influence-demo.json
+INFLUENCE_TOKEN=docs-example-token-0123456789abcdef npx tsx src/server/main.ts --config test/fixtures/influence/influence-demo.json
 ```
 
 With `loadOnStart: false` every start is a new village. With a normal config, add `--new` to start
