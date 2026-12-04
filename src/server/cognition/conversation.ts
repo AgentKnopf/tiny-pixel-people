@@ -15,6 +15,7 @@ import { extractKeywords, keywordOverlap } from './keywords.ts';
 import { ask, loadTracker, type LoadLevel } from './llm.ts';
 import { Mind, PRIORITY, cleanLine } from './mind.ts';
 import { bestSentence, findMention, newsText, retoldText } from './gossip.ts';
+import { heuristicImportance } from './importance.ts';
 import { keepLines, keepMeta } from './post.ts';
 import { convoSummarizePrompt, convoTurnPrompt } from './prompts/social.ts';
 import { settingsFromConfig } from './settings.ts';
@@ -295,8 +296,10 @@ export class LlmConversationRunner implements ConversationRunner {
       maxTokens: 400,
     });
     const at = this.deps.now();
-    this.apply(conv, a, b, res.value.forA, news[1], at);
-    this.apply(conv, b, a, res.value.forB, news[0], at);
+    // Influence text never goes to importance.rate, and the summary may quote any offered news.
+    const influenced = offered.some((o) => o.memory.meta.influenceId);
+    this.apply(conv, a, b, res.value.forA, news[1], at, influenced);
+    this.apply(conv, b, a, res.value.forB, news[0], at, influenced);
   }
 
   /** Store what `self` takes away from the conversation with `other`. */
@@ -307,6 +310,7 @@ export class LlmConversationRunner implements ConversationRunner {
     side: Side,
     otherNews: Offered[],
     at: number,
+    influenced: boolean,
   ): void {
     const msgs = conv.messages;
     const topics = extractKeywords(
@@ -319,10 +323,12 @@ export class LlmConversationRunner implements ConversationRunner {
     const summary =
       side.summary ||
       `I chatted with ${other.profile.name}${topics.length ? ` about ${topics.slice(0, 3).join(', ')}` : ''}.`;
+    const text = `Talked with ${other.profile.name}: ${summary}`.slice(0, 300);
     self.addMemory({
       kind: 'conversation',
       at,
-      text: `Talked with ${other.profile.name}: ${summary}`.slice(0, 300),
+      text,
+      ...(influenced ? { importance: heuristicImportance('conversation', text) } : {}),
       meta: { conversationId: conv.id },
     });
 
