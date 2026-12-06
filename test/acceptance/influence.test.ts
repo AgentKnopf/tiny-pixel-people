@@ -287,6 +287,8 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
   let spreadAt: number | null = null;
   let C = '';
   let secondHop = false;
+  let D = '';
+  let fromKeep = false;
   let carried: Memory[] = [];
   let entry: Extract<InfluenceEntry, { endpoint: 'rumour' }> | undefined;
 
@@ -323,6 +325,21 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
       s.world.memories(C).some((m) => m.kind === 'heard' && m.text.includes('cherry pie'));
     await s.world.until(() => reachedC(), 120, 1);
     secondHop = reachedC();
+    // The post office Keeper logs the rumour; when she shares it from her log, that copy is still
+    // influence text.
+    const keeper = s.engine.profiles.find((p) => p.id === 'laude');
+    const d = s.world
+      .state()
+      .villagers.find(
+        (v) => ![A, B, C, 'laude'].includes(v.id) && awake(v) && !s.world.profile(v.id).transient,
+      );
+    if (!keeper || !awake(s.world.villager('laude')) || !d)
+      throw new Error('no keeper or fourth villager awake');
+    D = d.id;
+    expect(s.world.command({ type: 'player.pairTalk', aId: 'laude', bId: D })).toEqual([]);
+    const reachedD = () => s.world.memories(D).some((m) => m.text.includes('cherry pie'));
+    await s.world.until(() => reachedD(), 120, 1);
+    fromKeep = reachedD();
     carried = s.world
       .state()
       .villagers.flatMap((v) =>
@@ -381,6 +398,10 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
   it('B retells the rumour to C in a second talk', () => {
     expect(secondHop).toBe(true);
     expect(carried.filter((m) => m.villagerId === C && m.kind === 'heard').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the Keeper shares it from her log with a fourth villager', () => {
+    expect(fromKeep).toBe(true);
   });
 
   it('the influence memory, its retellings and talks that carry it are never sent to importance.rate', () => {
