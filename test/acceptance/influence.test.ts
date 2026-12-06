@@ -285,6 +285,8 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
   let originId = '';
   let sentAt = 0;
   let spreadAt: number | null = null;
+  let C = '';
+  let secondHop = false;
   let carried: Memory[] = [];
   let entry: Extract<InfluenceEntry, { endpoint: 'rumour' }> | undefined;
 
@@ -310,6 +312,17 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
         .some((e) => e.type === 'gossip_spread' && e.data?.originId === originId && e.agents.includes(B));
     await s.world.until(() => spread(), 120, 1);
     if (spread()) spreadAt = s.world.now();
+    // Second hop: B retells it to C, a resident A never talked to about it.
+    const c = s.world
+      .state()
+      .villagers.find((v) => v.id !== A && v.id !== B && awake(v) && !s.world.profile(v.id).transient);
+    if (!c) throw new Error('no third villager awake');
+    C = c.id;
+    expect(s.world.command({ type: 'player.pairTalk', aId: B, bId: C })).toEqual([]);
+    const reachedC = () =>
+      s.world.memories(C).some((m) => m.kind === 'heard' && m.text.includes('cherry pie'));
+    await s.world.until(() => reachedC(), 120, 1);
+    secondHop = reachedC();
     carried = s.world
       .state()
       .villagers.flatMap((v) =>
@@ -365,6 +378,11 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
     expect(about.some((p) => p.includes(CLEAN))).toBe(true);
   });
 
+  it('B retells the rumour to C in a second talk', () => {
+    expect(secondHop).toBe(true);
+    expect(carried.filter((m) => m.villagerId === C && m.kind === 'heard').length).toBeGreaterThanOrEqual(1);
+  });
+
   it('the influence memory, its retellings and talks that carry it are never sent to importance.rate', () => {
     const rated = prompts
       .filter((p) => p.startsWith('importance.rate'))
@@ -372,7 +390,7 @@ describe('AC5 and AC10: a rumour with unsafe characters is cleaned and spreads t
       .map((l) => l.replace(/^\d+\. /, ''));
     // Positive control: a plain memory added at the same time is rated, so the filter is not over nothing.
     expect(rated.filter((l) => l.includes('mill wheel')).length).toBeGreaterThan(0);
-    expect(carried.filter((m) => m.kind === 'heard').length).toBeGreaterThanOrEqual(2);
+    expect(carried.filter((m) => m.kind === 'heard').length).toBeGreaterThanOrEqual(3);
     // Spec §5/AC10: influence text never reaches the rater, including the summary of a talk
     // that carried it.
     expect(rated.filter((l) => l.includes('cherry pie'))).toEqual([]);
