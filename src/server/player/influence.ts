@@ -113,6 +113,8 @@ export interface RumourInfluence {
   handler: InfluenceHandler<'rumour'>;
   /** A new hop of a tracked rumour (`Rumors.recordLearned` accepted it). */
   spread(fact: LearnedFact): void;
+  /** The influence a tracked rumour came from, by its origin id. */
+  influenceOf(originId: MemoryId): InfluenceId | undefined;
 }
 
 /** Next game minute the villager may be told something: now if only the status lags, else the next wake time. */
@@ -163,6 +165,7 @@ export function rumourInfluence(deps: RumourDeps): RumourInfluence {
       const id = byOrigin.get(fact.originId);
       if (id) deps.update(id, (o) => o.spreadTo.push({ from: fact.from, to: fact.to, tick: fact.at }));
     },
+    influenceOf: (originId) => byOrigin.get(originId),
   };
 }
 

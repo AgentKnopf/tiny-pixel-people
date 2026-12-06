@@ -169,14 +169,21 @@ export class PlayerWorld implements PlayerService {
     this.ctx.continueIdsAfter(restore);
     this.player = restore.player ? structuredClone(restore.player) : this.initialPlayer();
     this.log = new WorldEventLog(this.ctx, restore.worldEvents);
-    this.rumors = new Rumors(this.ctx, restore.rumors, (rumor, hop, authorLabel) =>
+    this.rumors = new Rumors(this.ctx, restore.rumors, (rumor, hop, source) => {
+      const fromInfluenceId = source?.influenceId ?? this.rumourInfluence?.influenceOf(rumor.originMemoryId);
+      const tag = fromInfluenceId !== undefined ? { fromInfluenceId } : {};
       this.post.log(
         hop
-          ? { kind: 'rumor', rumor, hop }
-          : { kind: 'rumor', rumor, ...(authorLabel !== undefined ? { authorLabel } : {}) },
+          ? { kind: 'rumor', rumor, hop, ...tag }
+          : {
+              kind: 'rumor',
+              rumor,
+              ...(source?.authorLabel !== undefined ? { authorLabel: source.authorLabel } : {}),
+              ...tag,
+            },
         this.ctx.host.now(),
-      ),
-    );
+      );
+    });
     this.post = new PostOffice(
       this.ctx,
       this.player,
@@ -399,8 +406,15 @@ export class PlayerWorld implements PlayerService {
 
   /** The owner read a door note; `originId` is the note memory's originId. Starts a rumor. */
   onNoteRead(note: DoorNote, originId: string): Rumor {
-    const label = noteAuthorLabel(note) ?? undefined;
-    return this.rumors.start(note.text, note.authorId, originId, this.ctx.host.now(), [note.ownerId], label);
+    const label = noteAuthorLabel(note);
+    return this.rumors.start(
+      note.text,
+      note.authorId,
+      originId,
+      this.ctx.host.now(),
+      [note.ownerId],
+      label !== null ? { authorLabel: label } : undefined,
+    );
   }
 
   /** `debug.inject` gave a villager a fact; track it as a rumor. */
@@ -652,7 +666,7 @@ export class PlayerWorld implements PlayerService {
     const now = this.ctx.host.now();
     const originId = this.ctx.id('fact');
     // Tracked before the memory exists, so nothing can start it as a rumour by `to` instead.
-    this.rumors.start(text, PLAYER_ID, originId, now, [to], label);
+    this.rumors.start(text, PLAYER_ID, originId, now, [to], { authorLabel: label, influenceId });
     this.ctx.host.addMemory(to, {
       at: now,
       kind: 'heard',

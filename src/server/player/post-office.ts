@@ -422,6 +422,7 @@ export class PostOffice implements PostOfficeService {
       const rumor = event.kind === 'rumor';
       const meta: MemoryMeta = { keepId: entry.id };
       if (event.kind === 'rumor') meta.originId = event.rumor.originMemoryId;
+      if (event.kind === 'rumor' && event.fromInfluenceId) meta.fromInfluenceId = event.fromInfluenceId;
       if (event.kind === 'notice' && event.notice.originId) meta.originId = event.notice.originId;
       if (event.kind === 'letter') meta.letterId = event.letter.id;
       if (event.kind === 'notice') meta.noticeId = event.notice.id;
