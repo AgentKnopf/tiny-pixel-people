@@ -240,6 +240,11 @@ export interface MemoryMeta {
   noticeId?: string;
   /** Set on memories added by the influence API; shown to the observer, never put in a prompt. */
   influenceId?: string;
+  /**
+   * The influence a villager's retelling derives from. Internal: not shown to the observer, never
+   * put in a prompt; it keeps talk about the rumour out of importance.rate at every hop.
+   */
+  fromInfluenceId?: string;
 }
 
 export interface Memory {

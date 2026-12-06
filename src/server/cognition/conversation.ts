@@ -28,6 +28,11 @@ import type {
   VillagerMind,
 } from './types.ts';
 
+/** The influence a memory came from, directly or through retellings. */
+function influenceOf(m: Memory): string | undefined {
+  return m.meta.influenceId ?? m.meta.fromInfluenceId;
+}
+
 interface Offered {
   id: string;
   text: string;
@@ -297,7 +302,7 @@ export class LlmConversationRunner implements ConversationRunner {
     });
     const at = this.deps.now();
     // Influence text never goes to importance.rate, and the summary may quote any offered news.
-    const influenced = offered.some((o) => o.memory.meta.influenceId);
+    const influenced = offered.some((o) => influenceOf(o.memory));
     this.apply(conv, a, b, res.value.forA, news[1], at, influenced);
     this.apply(conv, b, a, res.value.forB, news[0], at, influenced);
   }
@@ -342,6 +347,10 @@ export class LlmConversationRunner implements ConversationRunner {
       const match = l.offered ?? matchOffered(l.text, otherNews);
       const originId = match?.memory.meta.originId ?? match?.memory.id;
       if (originId && self.memory.hasOrigin(originId)) continue;
+      // A fact the model reports without a matching offer may still paraphrase influence news.
+      const fromInfluenceId = match
+        ? influenceOf(match.memory)
+        : otherNews.map((o) => influenceOf(o.memory)).find(Boolean);
       const mention = findMention(match?.text ?? l.text, msgs, other.id, 0.3);
       const said = mention ? bestSentence(mention.message.text, match?.text ?? l.text) : l.text;
       const importance = clamp(
@@ -359,6 +368,7 @@ export class LlmConversationRunner implements ConversationRunner {
           conversationId: conv.id,
           ...(originId ? { originId } : {}),
           ...(match?.memory.meta.eventId ? { eventId: match.memory.meta.eventId } : {}),
+          ...(fromInfluenceId ? { fromInfluenceId } : {}),
         },
       });
       const fact: LearnedFact = {
