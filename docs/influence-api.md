@@ -292,8 +292,18 @@ stored, logged or returned:
 6. Empty text, or text longer than the field's limit **after** cleaning (in UTF-16 code units), is
    refused with `400`.
 
-Influence memories always have a fixed importance, so the text never asks the model to rate it.
-Influence ids are never written into a prompt.
+Text that comes from an influence is never sent to the model that rates how important a memory is
+(`importance.rate`), so a caller can't write text that rates itself up. This covers:
+
+- the memory the influence adds;
+- what villagers derive from it: retellings of a rumour at any hop, the note owner's memory of the
+  note and of the reply, the notice and the decision and attendance memories of an influence event,
+  and Laude's Keep copies of all of these;
+- the summary a villager keeps of any talk where that news came up.
+
+These memories get a fixed or rule-based importance instead. A nudged thought is never rated either. Rain takes no
+text from you; the "It started raining" memory has a fixed importance, and ordinary talk about the
+weather is rated as usual. Influence ids are never written into a prompt.
 
 ## Status codes
 
