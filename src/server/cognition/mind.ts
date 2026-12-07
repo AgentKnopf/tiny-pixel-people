@@ -41,7 +41,7 @@ import type {
   VillagerMind,
   WorldView,
 } from './types.ts';
-import { isTrivialObservation } from './importance.ts';
+import { heuristicImportance, isTrivialObservation } from './importance.ts';
 import { asArray, asBool, asNumber, asRecord, asString, clamp, parseClockLoose, pick } from './json.ts';
 import { extractKeywords, keywordOverlap } from './keywords.ts';
 import {
@@ -700,6 +700,15 @@ export class Mind implements VillagerMind {
   // ---------- memory ----------
 
   addMemory(obs: Observation): Memory {
+    const influence = this.influenceBehind(obs);
+    // Influence text never goes to importance.rate (influence spec §5): tagged memories keep the
+    // heuristic score.
+    if (influence)
+      obs = {
+        ...obs,
+        importance: obs.importance ?? heuristicImportance(obs.kind, obs.text),
+        meta: obs.meta?.influenceId ? obs.meta : { ...obs.meta, fromInfluenceId: influence },
+      };
     const explicit = obs.importance !== undefined;
     const logged = !!obs.meta?.keepId;
     // The post office log floods Laude with entries: batched embeddings, a reduced reflection weight.
@@ -724,6 +733,68 @@ export class Mind implements VillagerMind {
       this.ratingQueue.push(m);
     this.considerReplan(m);
     return m;
+  }
+
+  /** The influence a new memory derives from: its own tag, its note/event/notice/origin, or a cited memory. */
+  private influenceBehind(obs: Observation): string | undefined {
+    const meta = obs.meta;
+    if (!meta) return undefined;
+    const own = meta.influenceId ?? meta.fromInfluenceId;
+    if (own) return own;
+    if (this.world.influenceSource && (meta.noteId || meta.eventId || meta.noticeId || meta.originId)) {
+      const id = this.world.influenceSource({
+        ...(meta.noteId ? { noteId: meta.noteId } : {}),
+        ...(meta.eventId ? { eventId: meta.eventId } : {}),
+        ...(meta.noticeId ? { noticeId: meta.noticeId } : {}),
+        ...(meta.originId ? { originId: meta.originId } : {}),
+      });
+      if (id) return id;
+    }
+    for (const sid of meta.sourceIds ?? []) {
+      const m = this.memory.get(sid);
+      const id = m?.meta.influenceId ?? m?.meta.fromInfluenceId;
+      if (id) return id;
+    }
+    return undefined;
+  }
+
+  /**
+   * The influence behind what this villager brings into a chat besides its news: the event block
+   * it is on now, Keep entries it cites, or a "Last time" relationship summary taken from an
+   * influenced talk.
+   */
+  influenceInTalk(
+    now: GameMinutes,
+    keep: readonly KeepEntry[] = [],
+    relationSummary?: string,
+  ): string | undefined {
+    const eventId = blockAt(this.plan, minuteOfDay(now))?.eventId;
+    const fromEvent = eventId ? this.world.influenceSource?.({ eventId }) : undefined;
+    if (fromEvent) return fromEvent;
+    if (relationSummary) {
+      const talk = this.memory
+        .all()
+        .find((m) => m.kind === 'conversation' && m.meta.fromInfluenceId && m.text.includes(relationSummary));
+      if (talk) return talk.meta.fromInfluenceId;
+    }
+    if (keep.length === 0) return undefined;
+    const ids = new Set(keep.map((e) => e.id));
+    for (const m of this.memory.all()) {
+      if (!m.meta.keepId || !ids.has(m.meta.keepId)) continue;
+      const id = m.meta.influenceId ?? m.meta.fromInfluenceId;
+      if (id) return id;
+    }
+    for (const e of keep) {
+      const ref =
+        e.kind === 'note' || e.kind === 'reply'
+          ? { noteId: e.refId }
+          : e.kind === 'notice'
+            ? { noticeId: e.refId }
+            : null;
+      const id = ref ? this.world.influenceSource?.(ref) : undefined;
+      if (id) return id;
+    }
+    return undefined;
   }
 
   /** News this villager might share with `partnerId` (spec §7.6). */

@@ -54,6 +54,10 @@ interface Side {
 
 export class LlmConversationRunner implements ConversationRunner {
   private readonly settings;
+  /** Influence that reached a turn prompt other than as news: a cited Keep entry or the event block. */
+  private readonly influence = new WeakMap<Conversation, string>();
+  /** Tagged memories recalled into a turn prompt; they count only if the chat repeats them. */
+  private readonly recalled = new WeakMap<Conversation, Map<string, { memory: Memory; by: VillagerId }>>();
 
   constructor(private readonly deps: ConversationRunnerDeps) {
     this.settings = settingsFromConfig(deps.config);
@@ -186,6 +190,16 @@ export class LlmConversationRunner implements ConversationRunner {
     const place = conv.locationId ? speaker.locName(view, conv.locationId) : 'the village path';
     const memories = await speaker.recall(`${listener.profile.name} ${place}`, now, { k: 5 });
     const keep = speaker.checkKeep(view, `${listener.profile.name} ${last?.text ?? ''}`);
+    if (!this.influence.has(conv)) {
+      const id = speaker.influenceInTalk(now, keep, view?.self.relationships[listener.id]?.summary);
+      if (id) this.influence.set(conv, id);
+    }
+    for (const m of memories) {
+      if (!influenceOf(m)) continue;
+      const seen = this.recalled.get(conv) ?? new Map<string, { memory: Memory; by: VillagerId }>();
+      seen.set(m.id, { memory: m, by: speaker.id });
+      this.recalled.set(conv, seen);
+    }
     const transcript = conv.messages.slice();
     const p = convoTurnPrompt({
       profile: speaker.profile,
@@ -301,10 +315,17 @@ export class LlmConversationRunner implements ConversationRunner {
       maxTokens: 400,
     });
     const at = this.deps.now();
-    // Influence text never goes to importance.rate, and the summary may quote any offered news.
-    const influenced = offered.some((o) => influenceOf(o.memory));
-    this.apply(conv, a, b, res.value.forA, news[1], at, influenced);
-    this.apply(conv, b, a, res.value.forB, news[0], at, influenced);
+    // Influence text never goes to importance.rate, and the summary may quote anything the turn
+    // prompts carried: offered news, recalled memories, Keep entries, the event a speaker is at.
+    const recalled = [...(this.recalled.get(conv)?.values() ?? [])].find((r) =>
+      findMention(newsText(r.memory), conv.messages, r.by, 0.3),
+    );
+    const influence =
+      offered.map((o) => influenceOf(o.memory)).find(Boolean) ??
+      this.influence.get(conv) ??
+      (recalled ? influenceOf(recalled.memory) : undefined);
+    this.apply(conv, a, b, res.value.forA, news[1], at, influence);
+    this.apply(conv, b, a, res.value.forB, news[0], at, influence);
   }
 
   /** Store what `self` takes away from the conversation with `other`. */
@@ -315,7 +336,7 @@ export class LlmConversationRunner implements ConversationRunner {
     side: Side,
     otherNews: Offered[],
     at: number,
-    influenced: boolean,
+    influence: string | undefined,
   ): void {
     const msgs = conv.messages;
     const topics = extractKeywords(
@@ -333,8 +354,8 @@ export class LlmConversationRunner implements ConversationRunner {
       kind: 'conversation',
       at,
       text,
-      ...(influenced ? { importance: heuristicImportance('conversation', text) } : {}),
-      meta: { conversationId: conv.id },
+      ...(influence ? { importance: heuristicImportance('conversation', text) } : {}),
+      meta: { conversationId: conv.id, ...(influence ? { fromInfluenceId: influence } : {}) },
     });
 
     // Learned facts: model output, plus any offered news the other one demonstrably said.
@@ -350,7 +371,7 @@ export class LlmConversationRunner implements ConversationRunner {
       // A fact the model reports without a matching offer may still paraphrase influence news.
       const fromInfluenceId = match
         ? influenceOf(match.memory)
-        : otherNews.map((o) => influenceOf(o.memory)).find(Boolean);
+        : (otherNews.map((o) => influenceOf(o.memory)).find(Boolean) ?? influence);
       const mention = findMention(match?.text ?? l.text, msgs, other.id, 0.3);
       const said = mention ? bestSentence(mention.message.text, match?.text ?? l.text) : l.text;
       const importance = clamp(
