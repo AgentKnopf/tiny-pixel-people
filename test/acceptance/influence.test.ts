@@ -599,10 +599,28 @@ async function relay(s: InfluenceServer, from: VillagerId, key: string, hops: nu
   return chain;
 }
 
+/**
+ * The post office Keeper logs influence rumours, notes read and notices; make her tell one of
+ * those entries to a resident outside `exclude`. Returns whether that resident now quotes `key`.
+ */
+async function keeperHop(s: InfluenceServer, key: string, exclude: VillagerId[]): Promise<boolean> {
+  expect(s.world.state().villagers.some((v) => v.id === 'laude' && awake(v))).toBe(true);
+  expect(s.engine.playerWorld.post.keep.all().some((e) => e.text.includes(key))).toBe(true);
+  for (const v of s.world.state().villagers) {
+    if (v.id === 'laude' || exclude.includes(v.id) || !awake(v) || s.world.profile(v.id).transient) continue;
+    const since = s.world.now();
+    if (s.world.command({ type: 'player.pairTalk', aId: 'laude', bId: v.id }).length) continue;
+    const carries = () => s.world.memories(v.id).some((m) => m.createdAt >= since && m.text.includes(key));
+    if (await s.world.until(carries, 120, 1)) return true;
+  }
+  return false;
+}
+
 describe('AC10 for notes and events: talks that retell them are never sent to importance.rate', () => {
-  it('an anonymous note, retold owner -> B -> C', async () => {
+  it('an anonymous note, its reply and the rumour it starts, retold owner -> B -> C and from the Keep', async () => {
     const TEXT = 'The old well behind the mill has fresh water again, tell everyone.';
-    const s = await boot({ villagers: 10, seed: 11, startAt: '09:00', embeddings: true });
+    // 12 residents, so the Keeper (Laude) lives in the village.
+    const s = await boot({ villagers: 12, seed: 11, startAt: '09:00', embeddings: true });
     const prompts = capturePrompts(s.world);
     const w = s.world;
     const homeAwake = () =>
@@ -619,14 +637,16 @@ describe('AC10 for notes and events: talks that retell them are never sent to im
     expect(await w.until(read, 180, 1)).toBe(true);
     s.engine.mind(owner)!.observe({ ...CONTROL, at: w.now() });
     const chain = await relay(s, owner, 'old well behind the mill', 2);
-    await w.advance(40);
     expect(chain).toHaveLength(3);
+    // The read note is also a rumour in the Keeper's log; she passes it on from there.
+    expect(await keeperHop(s, 'old well behind the mill', chain)).toBe(true);
+    await w.advance(40);
     const rated = ratedLines(prompts);
     expect(rated.filter((l) => l.includes('mill wheel')).length).toBeGreaterThan(0);
     expect(rated.filter((l) => l.includes('old well behind the mill'))).toEqual([]);
   }, 300_000);
 
-  it('an influence event, retold from an invitee -> B -> C', async () => {
+  it('an influence event, its notice and the decisions, retold from an invitee -> B -> C and from the Keep', async () => {
     const BODY = { title: 'Kite day', text: 'Bring a kite to the meadow by the square.', location: 'square' };
     const s = await boot({ villagers: 12, seed: 7, startAt: '10:00', embeddings: true });
     const prompts = capturePrompts(s.world);
@@ -639,8 +659,10 @@ describe('AC10 for notes and events: talks that retell them are never sent to im
     const first = knower()!.id;
     s.engine.mind(first)!.observe({ ...CONTROL, at: w.now() });
     const chain = await relay(s, first, 'Kite day', 2);
-    await w.advance(40);
     expect(chain).toHaveLength(3);
+    // The Keeper logs the event notice and passes it on from her log.
+    expect(await keeperHop(s, 'Kite day', chain)).toBe(true);
+    await w.advance(40);
     const rated = ratedLines(prompts);
     expect(rated.filter((l) => l.includes('mill wheel')).length).toBeGreaterThan(0);
     expect(rated.filter((l) => l.includes('Kite day') || l.includes('Bring a kite'))).toEqual([]);
