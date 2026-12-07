@@ -116,6 +116,8 @@ export class Keep implements KeepArchive {
 export interface PostOfficeEvents {
   /** The crow caws when letters are posted or delivered. */
   caw(): void;
+  /** The influence a logged item came from: tags Laude's memory of it, never the Keep entry. */
+  influenceOf?(event: PostLogEvent): string | undefined;
 }
 
 export interface PostOfficeSave {
@@ -422,7 +424,8 @@ export class PostOffice implements PostOfficeService {
       const rumor = event.kind === 'rumor';
       const meta: MemoryMeta = { keepId: entry.id };
       if (event.kind === 'rumor') meta.originId = event.rumor.originMemoryId;
-      if (event.kind === 'rumor' && event.fromInfluenceId) meta.fromInfluenceId = event.fromInfluenceId;
+      const fromInfluenceId = this.events.influenceOf?.(event);
+      if (fromInfluenceId) meta.fromInfluenceId = fromInfluenceId;
       if (event.kind === 'notice' && event.notice.originId) meta.originId = event.notice.originId;
       if (event.kind === 'letter') meta.letterId = event.letter.id;
       if (event.kind === 'notice') meta.noticeId = event.notice.id;

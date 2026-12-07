@@ -69,6 +69,7 @@ describe('influence note provenance', () => {
     );
     const noteId = r.refs.noteId!;
     expect(engine.influenceSource({ noteId })).toBe(r.id);
+    expect(mindWorld(engine, to).influenceSource?.({ noteId })).toBe(r.id);
     expectTagged(
       keepMemories(engine, (m) => m.meta.noteId === noteId),
       r.id,

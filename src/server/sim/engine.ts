@@ -336,6 +336,8 @@ export class Engine implements SimEngine, SimHost {
   private readonly visitorsMet = new Set<VillagerId>();
   /** Influence notes by note id, for their read and reply outcomes. */
   private readonly noteInfluences = new Map<string, InfluenceId>();
+  /** Every influence note by note id, replied or not (internal provenance, never shown). */
+  private readonly noteSources = new Map<string, InfluenceId>();
   /** Nudges still waiting for their planAfter: target, nudge tick and the plan it had then. */
   private readonly nudgeWaiting = new Map<
     InfluenceId,
@@ -743,6 +745,19 @@ export class Engine implements SimEngine, SimHost {
     this.broadcast({ type: 'event.updated', event: structuredClone(event) });
   }
 
+  /**
+   * The influence a note, event, notice or rumour origin came from (internal provenance for
+   * cognition; never in an observer view, API response or prompt).
+   */
+  influenceSource(ref: {
+    noteId?: string;
+    eventId?: string;
+    noticeId?: string;
+    originId?: string;
+  }): InfluenceId | undefined {
+    return this.playerWorld.influenceSource(ref);
+  }
+
   notes(): readonly DoorNote[] {
     return this.noteList;
   }
@@ -1018,6 +1033,7 @@ export class Engine implements SimEngine, SimHost {
       romances: () => this.romanceList,
       events: () => this.eventList,
       notes: () => this.noteList,
+      influenceSource: (ref) => this.influenceSource(ref),
       recordLearned: (fact) => {
         try {
           this.playerWorld.onLearned(fact);
@@ -1106,6 +1122,7 @@ export class Engine implements SimEngine, SimHost {
         }
       },
       caw: (reason) => this.animals.caw(reason),
+      influenceOfNote: (noteId) => this.noteSources.get(noteId),
       llm: queue,
       loadLevel: () => loadTracker(queue).level(this.now()),
       joinRide: (rideId) =>
@@ -2440,13 +2457,14 @@ export class Engine implements SimEngine, SimHost {
           text: `${anonymousNoteText(extra)} was left for ${rt.profile.name}`,
           outcomes: {},
           apply: (influenceId) => {
-            const note = this.pinNote(house, to, body.text, extra);
+            const note = this.pinNote(house, to, body.text, extra, influenceId);
             this.noteInfluences.set(note.id, influenceId);
             return { refs: { noteId: note.id } };
           },
         };
       },
       resume: (e) => {
+        if (e.refs.noteId) this.noteSources.set(e.refs.noteId, e.id);
         const note = e.refs.noteId ? this.noteList.find((n) => n.id === e.refs.noteId) : undefined;
         if (!note) return;
         this.noteInfluences.set(note.id, e.id);
@@ -2467,6 +2485,7 @@ export class Engine implements SimEngine, SimHost {
     ownerId: VillagerId,
     text: string,
     extra: Partial<DoorNote> = {},
+    influenceId?: InfluenceId,
   ): DoorNote {
     const note: DoorNote = {
       id: `n${++this.seq}`,
@@ -2478,6 +2497,8 @@ export class Engine implements SimEngine, SimHost {
       status: 'unread',
       ...extra,
     };
+    // Before the first upsert, so the note's first Keep copy already carries it.
+    if (influenceId) this.noteSources.set(note.id, influenceId);
     this.upsertNote(note);
     this.bus.emit('note.posted', { note });
     return note;
