@@ -567,6 +567,85 @@ describe('AC7: an influence event is announced, decided and attended', () => {
   });
 });
 
+/** The memory lines of every captured importance.rate prompt. */
+function ratedLines(prompts: readonly string[]): string[] {
+  return prompts
+    .filter((p) => p.startsWith('importance.rate'))
+    .flatMap((p) => p.split('\n').filter((l) => /^\d+\. /.test(l)))
+    .map((l) => l.replace(/^\d+\. /, ''));
+}
+
+/**
+ * Force talks along a chain: each next villager is an awake resident not yet in it, and a hop
+ * counts once they hold a new memory quoting `key`. Returns the chain reached.
+ */
+async function relay(s: InfluenceServer, from: VillagerId, key: string, hops: number): Promise<VillagerId[]> {
+  const chain = [from];
+  const tried = new Set<VillagerId>();
+  while (chain.length <= hops) {
+    const prev = chain.at(-1)!;
+    const next = s.world
+      .state()
+      .villagers.find(
+        (v) => !chain.includes(v.id) && !tried.has(v.id) && awake(v) && !s.world.profile(v.id).transient,
+      );
+    if (!next) break;
+    tried.add(next.id);
+    const since = s.world.now();
+    if (s.world.command({ type: 'player.pairTalk', aId: prev, bId: next.id }).length) continue;
+    const carries = () => s.world.memories(next.id).some((m) => m.createdAt >= since && m.text.includes(key));
+    if (await s.world.until(carries, 120, 1)) chain.push(next.id);
+  }
+  return chain;
+}
+
+describe('AC10 for notes and events: talks that retell them are never sent to importance.rate', () => {
+  it('an anonymous note, retold owner -> B -> C', async () => {
+    const TEXT = 'The old well behind the mill has fresh water again, tell everyone.';
+    const s = await boot({ villagers: 10, seed: 11, startAt: '09:00', embeddings: true });
+    const prompts = capturePrompts(s.world);
+    const w = s.world;
+    const homeAwake = () =>
+      w.state().villagers.find((v) => {
+        const p = w.profile(v.id);
+        const home = s.engine.map.locations.find((l) => l.id === p.homeId);
+        return awake(v) && !p.transient && v.locationId === p.homeId && home?.kind === 'house' && !!home.door;
+      });
+    if (!(await w.until(() => homeAwake() !== undefined, 6 * 60))) throw new Error('nobody home awake');
+    const owner = homeAwake()!.id;
+    const r = await s.post('note', { to: owner, text: TEXT, signed: 'the crow' });
+    expect(r.status, r.body).toBe(200);
+    const read = () => w.memories(owner).some((m) => m.text.includes('old well behind the mill'));
+    expect(await w.until(read, 180, 1)).toBe(true);
+    s.engine.mind(owner)!.observe({ ...CONTROL, at: w.now() });
+    const chain = await relay(s, owner, 'old well behind the mill', 2);
+    await w.advance(40);
+    expect(chain).toHaveLength(3);
+    const rated = ratedLines(prompts);
+    expect(rated.filter((l) => l.includes('mill wheel')).length).toBeGreaterThan(0);
+    expect(rated.filter((l) => l.includes('old well behind the mill'))).toEqual([]);
+  }, 300_000);
+
+  it('an influence event, retold from an invitee -> B -> C', async () => {
+    const BODY = { title: 'Kite day', text: 'Bring a kite to the meadow by the square.', location: 'square' };
+    const s = await boot({ villagers: 12, seed: 7, startAt: '10:00', embeddings: true });
+    const prompts = capturePrompts(s.world);
+    const w = s.world;
+    const r = await s.post('event', { ...BODY, time: '15:00', minutes: 60 });
+    expect(r.status, r.body).toBe(200);
+    const knower = () =>
+      w.state().villagers.find((v) => awake(v) && w.memories(v.id).some((m) => m.text.includes('Kite day')));
+    expect(await w.until(() => knower() !== undefined, 120, 1)).toBe(true);
+    const first = knower()!.id;
+    s.engine.mind(first)!.observe({ ...CONTROL, at: w.now() });
+    const chain = await relay(s, first, 'Kite day', 2);
+    await w.advance(40);
+    expect(chain).toHaveLength(3);
+    const rated = ratedLines(prompts);
+    expect(rated.filter((l) => l.includes('mill wheel')).length).toBeGreaterThan(0);
+    expect(rated.filter((l) => l.includes('Kite day') || l.includes('Bring a kite'))).toEqual([]);
+  }, 300_000);
+});
 describe('AC8: a nudge is a quiet, tagged observation that a later plan can draw on', () => {
   let s: InfluenceServer;
   let prompts: string[] = [];
