@@ -6,6 +6,13 @@ import type { RumorTracker } from './types.ts';
 /** Villager-started rumors: `heard` memories at least this important (spec §7.12). */
 export const RUMOR_MIN_IMPORTANCE = 7;
 
+/** Where an influence rumour came from; never stored on the broadcast `Rumor`. */
+export interface RumorSource {
+  /** Who villagers are told started it, instead of `startedBy`'s name. */
+  authorLabel?: string;
+  influenceId?: string;
+}
+
 /** Gossip tracker (spec §7.12). Hops arrive from conversation summaries via `recordHop`. */
 export class Rumors implements RumorTracker {
   private rumors: Rumor[] = [];
@@ -14,7 +21,7 @@ export class Rumors implements RumorTracker {
     private readonly ctx: Ctx,
     restored?: Rumor[],
     /** Called for every rumor started and hop recorded (the post office log, spec v2 §8.3). */
-    private readonly onChange?: (rumor: Rumor, hop?: RumorHop, authorLabel?: string) => void,
+    private readonly onChange?: (rumor: Rumor, hop?: RumorHop, source?: RumorSource) => void,
   ) {
     if (restored) this.rumors = structuredClone(restored);
   }
@@ -25,8 +32,7 @@ export class Rumors implements RumorTracker {
     originMemoryId: string,
     at: number,
     knownBy: VillagerId[] = [],
-    /** Who villagers are told started it, instead of `startedBy`'s name (influence rumours). */
-    authorLabel?: string,
+    source?: RumorSource,
   ): Rumor {
     const existing = this.byOrigin(originMemoryId);
     if (existing) return existing;
@@ -41,7 +47,7 @@ export class Rumors implements RumorTracker {
     };
     this.rumors.push(rumor);
     this.broadcast(rumor);
-    this.onChange?.(rumor, undefined, authorLabel);
+    this.onChange?.(rumor, undefined, source);
     return rumor;
   }
 

@@ -115,6 +115,8 @@ export type PostLogEvent =
       hop?: Rumor['hops'][number];
       /** Shown instead of the starter's name, so the Keep never names the player (influence). */
       authorLabel?: string;
+      /** The influence the rumour came from: tags Laude's memory, never the Keep entry. */
+      fromInfluenceId?: string;
     };
 
 /** Letters, notices and the Keep. `log` is the omniscience hook (spec v2 §8.3). */

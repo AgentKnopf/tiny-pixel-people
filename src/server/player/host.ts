@@ -96,4 +96,6 @@ export interface PlayerHost {
   letterRead?(villagerId: VillagerId, letter: Letter): void;
   /** The crow caws (`AnimalSim.caw('letter')`); it has its own cooldown. */
   caw?(reason: 'letter' | 'player'): void;
+  /** The influence an anonymous door note came from (internal provenance, never shown). */
+  influenceOfNote?(noteId: string): string | undefined;
 }

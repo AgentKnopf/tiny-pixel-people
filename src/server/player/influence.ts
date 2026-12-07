@@ -113,6 +113,8 @@ export interface RumourInfluence {
   handler: InfluenceHandler<'rumour'>;
   /** A new hop of a tracked rumour (`Rumors.recordLearned` accepted it). */
   spread(fact: LearnedFact): void;
+  /** The influence a tracked rumour came from, by its origin id. */
+  influenceOf(originId: MemoryId): InfluenceId | undefined;
 }
 
 /** Next game minute the villager may be told something: now if only the status lags, else the next wake time. */
@@ -163,6 +165,7 @@ export function rumourInfluence(deps: RumourDeps): RumourInfluence {
       const id = byOrigin.get(fact.originId);
       if (id) deps.update(id, (o) => o.spreadTo.push({ from: fact.from, to: fact.to, tick: fact.at }));
     },
+    influenceOf: (originId) => byOrigin.get(originId),
   };
 }
 
@@ -187,8 +190,13 @@ export interface EventDeps {
   board(): { notices: number; max: number } | null;
   /** Free chat-job slots in the LLM queue before it starts dropping jobs; null when unknown. */
   queueRoom(): number | null;
-  /** Add the event through the normal `event.decide` flow and put its notice up; returns its id. */
-  host(draft: EventDraft): EventId;
+  /**
+   * Add the event through the normal `event.decide` flow and put its notice up; returns its id.
+   * `influenceId` is known before the notice goes up, so the notice's Keep copy can carry it.
+   */
+  host(draft: EventDraft, influenceId: InfluenceId): EventId;
+  /** An influence event from the saved log, whatever its status (internal provenance). */
+  restored(eventId: EventId, influenceId: InfluenceId): void;
   update: UpdateEvent;
 }
 
@@ -283,15 +291,18 @@ export function eventInfluence(deps: EventDeps): EventInfluence {
           text: `${deps.playerName()} announced "${title}" at ${loc.name}, ${body.time}`,
           outcomes: { accepted: [], declined: [], attended: [], status: 'scheduled' },
           apply: (id) => {
-            const eventId = deps.host({
-              title,
-              description: text,
-              hostId: PLAYER_ID,
-              locationId: loc.id,
-              start,
-              end: start + minutes,
-              invitees,
-            });
+            const eventId = deps.host(
+              {
+                title,
+                description: text,
+                hostId: PLAYER_ID,
+                locationId: loc.id,
+                start,
+                end: start + minutes,
+                invitees,
+              },
+              id,
+            );
             tracked.set(eventId, id);
             return { refs: { eventId } };
           },
@@ -299,6 +310,7 @@ export function eventInfluence(deps: EventDeps): EventInfluence {
       },
       resume(entry) {
         const { eventId } = entry.refs;
+        if (eventId) deps.restored(eventId, entry.id);
         if (eventId && OPEN_STATUSES.includes(entry.outcomes.status)) tracked.set(eventId, entry.id);
       },
     },

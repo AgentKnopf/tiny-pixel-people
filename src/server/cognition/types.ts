@@ -16,6 +16,7 @@ import type {
   ConversationId,
   DayPlan,
   DoorNote,
+  EventId,
   GameMinutes,
   Location,
   LocationId,
@@ -24,6 +25,7 @@ import type {
   MemoryId,
   MemoryKind,
   MemoryMeta,
+  NoteId,
   PlanBlock,
   VillageEvent,
   VillagerId,
@@ -217,6 +219,17 @@ export interface MindWorld {
    * (Laude's instant knowledge, spec v2 §8.3); everything else goes through perception.
    */
   observeFor?(villagerId: VillagerId, obs: Observation): void;
+  /**
+   * Internal provenance: the influence id behind a door note, village event, board notice or
+   * rumour origin; undefined for anything the influence API did not create. Never shown to the
+   * observer, never put in a prompt.
+   */
+  influenceSource?(ref: {
+    noteId?: NoteId;
+    eventId?: EventId;
+    noticeId?: string;
+    originId?: MemoryId;
+  }): string | undefined;
 }
 
 /** Services the engine hands to each mind. */

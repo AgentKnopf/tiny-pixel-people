@@ -15,6 +15,7 @@ import { extractKeywords, keywordOverlap } from './keywords.ts';
 import { ask, loadTracker, type LoadLevel } from './llm.ts';
 import { Mind, PRIORITY, cleanLine } from './mind.ts';
 import { bestSentence, findMention, newsText, retoldText } from './gossip.ts';
+import { heuristicImportance } from './importance.ts';
 import { keepLines, keepMeta } from './post.ts';
 import { convoSummarizePrompt, convoTurnPrompt } from './prompts/social.ts';
 import { settingsFromConfig } from './settings.ts';
@@ -26,6 +27,11 @@ import type {
   LearnedFact,
   VillagerMind,
 } from './types.ts';
+
+/** The influence a memory came from, directly or through retellings. */
+function influenceOf(m: Memory): string | undefined {
+  return m.meta.influenceId ?? m.meta.fromInfluenceId;
+}
 
 interface Offered {
   id: string;
@@ -48,6 +54,10 @@ interface Side {
 
 export class LlmConversationRunner implements ConversationRunner {
   private readonly settings;
+  /** Influence that reached a turn prompt other than as news: a cited Keep entry or the event block. */
+  private readonly influence = new WeakMap<Conversation, string>();
+  /** Tagged memories recalled into a turn prompt; they count only if the chat repeats them. */
+  private readonly recalled = new WeakMap<Conversation, Map<string, { memory: Memory; by: VillagerId }>>();
 
   constructor(private readonly deps: ConversationRunnerDeps) {
     this.settings = settingsFromConfig(deps.config);
@@ -180,6 +190,16 @@ export class LlmConversationRunner implements ConversationRunner {
     const place = conv.locationId ? speaker.locName(view, conv.locationId) : 'the village path';
     const memories = await speaker.recall(`${listener.profile.name} ${place}`, now, { k: 5 });
     const keep = speaker.checkKeep(view, `${listener.profile.name} ${last?.text ?? ''}`);
+    if (!this.influence.has(conv)) {
+      const id = speaker.influenceInTalk(now, keep, view?.self.relationships[listener.id]?.summary);
+      if (id) this.influence.set(conv, id);
+    }
+    for (const m of memories) {
+      if (!influenceOf(m)) continue;
+      const seen = this.recalled.get(conv) ?? new Map<string, { memory: Memory; by: VillagerId }>();
+      seen.set(m.id, { memory: m, by: speaker.id });
+      this.recalled.set(conv, seen);
+    }
     const transcript = conv.messages.slice();
     const p = convoTurnPrompt({
       profile: speaker.profile,
@@ -295,8 +315,17 @@ export class LlmConversationRunner implements ConversationRunner {
       maxTokens: 400,
     });
     const at = this.deps.now();
-    this.apply(conv, a, b, res.value.forA, news[1], at);
-    this.apply(conv, b, a, res.value.forB, news[0], at);
+    // Influence text never goes to importance.rate, and the summary may quote anything the turn
+    // prompts carried: offered news, recalled memories, Keep entries, the event a speaker is at.
+    const recalled = [...(this.recalled.get(conv)?.values() ?? [])].find((r) =>
+      findMention(newsText(r.memory), conv.messages, r.by, 0.3),
+    );
+    const influence =
+      offered.map((o) => influenceOf(o.memory)).find(Boolean) ??
+      this.influence.get(conv) ??
+      (recalled ? influenceOf(recalled.memory) : undefined);
+    this.apply(conv, a, b, res.value.forA, news[1], at, influence);
+    this.apply(conv, b, a, res.value.forB, news[0], at, influence);
   }
 
   /** Store what `self` takes away from the conversation with `other`. */
@@ -307,6 +336,7 @@ export class LlmConversationRunner implements ConversationRunner {
     side: Side,
     otherNews: Offered[],
     at: number,
+    influence: string | undefined,
   ): void {
     const msgs = conv.messages;
     const topics = extractKeywords(
@@ -319,11 +349,13 @@ export class LlmConversationRunner implements ConversationRunner {
     const summary =
       side.summary ||
       `I chatted with ${other.profile.name}${topics.length ? ` about ${topics.slice(0, 3).join(', ')}` : ''}.`;
+    const text = `Talked with ${other.profile.name}: ${summary}`.slice(0, 300);
     self.addMemory({
       kind: 'conversation',
       at,
-      text: `Talked with ${other.profile.name}: ${summary}`.slice(0, 300),
-      meta: { conversationId: conv.id },
+      text,
+      ...(influence ? { importance: heuristicImportance('conversation', text) } : {}),
+      meta: { conversationId: conv.id, ...(influence ? { fromInfluenceId: influence } : {}) },
     });
 
     // Learned facts: model output, plus any offered news the other one demonstrably said.
@@ -336,6 +368,10 @@ export class LlmConversationRunner implements ConversationRunner {
       const match = l.offered ?? matchOffered(l.text, otherNews);
       const originId = match?.memory.meta.originId ?? match?.memory.id;
       if (originId && self.memory.hasOrigin(originId)) continue;
+      // A fact the model reports without a matching offer may still paraphrase influence news.
+      const fromInfluenceId = match
+        ? influenceOf(match.memory)
+        : (otherNews.map((o) => influenceOf(o.memory)).find(Boolean) ?? influence);
       const mention = findMention(match?.text ?? l.text, msgs, other.id, 0.3);
       const said = mention ? bestSentence(mention.message.text, match?.text ?? l.text) : l.text;
       const importance = clamp(
@@ -353,6 +389,7 @@ export class LlmConversationRunner implements ConversationRunner {
           conversationId: conv.id,
           ...(originId ? { originId } : {}),
           ...(match?.memory.meta.eventId ? { eventId: match.memory.meta.eventId } : {}),
+          ...(fromInfluenceId ? { fromInfluenceId } : {}),
         },
       });
       const fact: LearnedFact = {

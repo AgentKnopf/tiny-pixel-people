@@ -4,11 +4,13 @@ import type { RainSwap } from '../persistence/types.ts';
 import type { AnimalChange } from '../sim/types.ts';
 import { cleanText } from '../net/influence-text.ts';
 import { SAY_MAX_LENGTH, type ClientMessage, type ServerMessage } from '../../shared/protocol.ts';
+import type { InfluenceId } from '../../shared/influence.ts';
 import { parseClock } from '../../shared/time.ts';
 import {
   PLAYER_HOME_ID,
   PLAYER_ID,
   type DoorNote,
+  type EventId,
   type FoodStock,
   type GameMinutes,
   type GroundItem,
@@ -162,6 +164,8 @@ export class PlayerWorld implements PlayerService {
   private readonly player: PlayerState;
   private rumourInfluence?: RumourInfluence;
   private eventInfluence?: EventInfluence;
+  /** Influence events by event id, for as long as the influence log keeps them (internal). */
+  private readonly eventSources = new Map<EventId, InfluenceId>();
 
   constructor(opts: CreatePlayerWorldOptions) {
     const { host, config, restore = {} } = opts;
@@ -169,18 +173,35 @@ export class PlayerWorld implements PlayerService {
     this.ctx.continueIdsAfter(restore);
     this.player = restore.player ? structuredClone(restore.player) : this.initialPlayer();
     this.log = new WorldEventLog(this.ctx, restore.worldEvents);
-    this.rumors = new Rumors(this.ctx, restore.rumors, (rumor, hop, authorLabel) =>
+    this.rumors = new Rumors(this.ctx, restore.rumors, (rumor, hop, source) => {
+      const fromInfluenceId = source?.influenceId ?? this.influenceSource({ originId: rumor.originMemoryId });
+      const tag = fromInfluenceId !== undefined ? { fromInfluenceId } : {};
       this.post.log(
         hop
-          ? { kind: 'rumor', rumor, hop }
-          : { kind: 'rumor', rumor, ...(authorLabel !== undefined ? { authorLabel } : {}) },
+          ? { kind: 'rumor', rumor, hop, ...tag }
+          : {
+              kind: 'rumor',
+              rumor,
+              ...(source?.authorLabel !== undefined ? { authorLabel: source.authorLabel } : {}),
+              ...tag,
+            },
         this.ctx.host.now(),
-      ),
-    );
+      );
+    });
     this.post = new PostOffice(
       this.ctx,
       this.player,
-      { caw: () => this.ctx.host.caw?.('letter') },
+      {
+        caw: () => this.ctx.host.caw?.('letter'),
+        influenceOf: (event) =>
+          event.kind === 'note'
+            ? this.influenceSource({ noteId: event.note.id })
+            : event.kind === 'notice'
+              ? this.influenceSource({ ...(event.notice.eventId ? { eventId: event.notice.eventId } : {}) })
+              : event.kind === 'rumor'
+                ? event.fromInfluenceId
+                : undefined,
+      },
       { letters: restore.letters, notices: restore.notices, keep: restore.keep },
     );
     this.weatherCtl = new WeatherController(this.ctx, this.log, restore.weather, restore.rainSwaps);
@@ -275,13 +296,14 @@ export class PlayerWorld implements PlayerService {
         const q = this.ctx.host.llm;
         return q?.maxQueued === undefined ? null : q.maxQueued - q.stats().queued;
       },
-      host: (draft) => this.hostInfluenceEvent(draft),
+      host: (draft, influenceId) => this.hostInfluenceEvent(draft, influenceId),
+      restored: (eventId, influenceId) => this.eventSources.set(eventId, influenceId),
       update: (id, update) => registry.updateOutcomes('event', id, update),
     });
     registry.register('event', this.eventInfluence.handler);
   }
 
-  private hostInfluenceEvent(draft: EventDraft): string {
+  private hostInfluenceEvent(draft: EventDraft, influenceId: InfluenceId): string {
     const now = this.ctx.host.now();
     const event: VillageEvent = {
       id: this.ctx.id('event'),
@@ -291,6 +313,7 @@ export class PlayerWorld implements PlayerService {
       attendees: [],
       status: 'scheduled',
     };
+    this.eventSources.set(event.id, influenceId);
     this.ctx.host.addVillageEvent(event);
     this.post.postEventNotice(event, now);
     return event.id;
@@ -385,6 +408,41 @@ export class PlayerWorld implements PlayerService {
 
   // ---------- cognition / engine hooks ----------
 
+  /**
+   * The influence a note, event, notice or rumour origin came from; undefined for anything a
+   * villager or the player made. Internal provenance: never shown to the observer or a prompt.
+   */
+  influenceSource(ref: {
+    noteId?: string;
+    eventId?: string;
+    noticeId?: string;
+    originId?: string;
+  }): string | undefined {
+    const note = (id: string) => this.ctx.host.influenceOfNote?.(id);
+    if (ref.noteId) {
+      const id = note(ref.noteId);
+      if (id) return id;
+    }
+    if (ref.eventId) {
+      const id = this.eventSources.get(ref.eventId);
+      if (id) return id;
+    }
+    if (ref.noticeId) {
+      const eventId = this.post.notices().find((n) => n.id === ref.noticeId)?.eventId;
+      const id = eventId ? this.eventSources.get(eventId) : undefined;
+      if (id) return id;
+    }
+    if (ref.originId) {
+      // A note-read rumour's origin is the note id (or `note_<id>` without the owner's memory).
+      return (
+        this.rumourInfluence?.influenceOf(ref.originId) ??
+        note(ref.originId) ??
+        (ref.originId.startsWith('note_') ? note(ref.originId.slice(5)) : undefined)
+      );
+    }
+    return undefined;
+  }
+
   /** `MindWorld.recordLearned`: a fact passed between villagers; adds a rumor hop if it is tracked. */
   onLearned(fact: LearnedFact): Rumor | null {
     const rumor = this.rumors.recordLearned(fact);
@@ -399,8 +457,12 @@ export class PlayerWorld implements PlayerService {
 
   /** The owner read a door note; `originId` is the note memory's originId. Starts a rumor. */
   onNoteRead(note: DoorNote, originId: string): Rumor {
-    const label = noteAuthorLabel(note) ?? undefined;
-    return this.rumors.start(note.text, note.authorId, originId, this.ctx.host.now(), [note.ownerId], label);
+    const label = noteAuthorLabel(note);
+    const influenceId = this.influenceSource({ noteId: note.id });
+    return this.rumors.start(note.text, note.authorId, originId, this.ctx.host.now(), [note.ownerId], {
+      ...(label !== null ? { authorLabel: label } : {}),
+      ...(influenceId ? { influenceId } : {}),
+    });
   }
 
   /** `debug.inject` gave a villager a fact; track it as a rumor. */
@@ -652,7 +714,7 @@ export class PlayerWorld implements PlayerService {
     const now = this.ctx.host.now();
     const originId = this.ctx.id('fact');
     // Tracked before the memory exists, so nothing can start it as a rumour by `to` instead.
-    this.rumors.start(text, PLAYER_ID, originId, now, [to], label);
+    this.rumors.start(text, PLAYER_ID, originId, now, [to], { authorLabel: label, influenceId });
     this.ctx.host.addMemory(to, {
       at: now,
       kind: 'heard',

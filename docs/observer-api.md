@@ -10,6 +10,9 @@ JSON over HTTP, read-only, and by default only answers clients on the same machi
 - **No side effects:** reading never starts model calls and never changes the village (memories
   are read without touching their "last accessed" time).
 - **No secrets:** API keys are never returned. `/api/stats` shows the model name only.
+- **Changing the village** is a separate, opt-in API with its own token: the
+  [influence API](influence-api.md). It lives under `/api/influence/`, and the observer settings
+  below don't apply to it. What it does shows up here (see `influence` below).
 
 ## Conventions
 
@@ -157,7 +160,9 @@ time, location, location_name, asked_by, status }] }`. `stage` is `crush`, `dati
 
 ### `GET /api/agents/{id}/memories?limit=50&since=&kind=`
 
-Newest first: `[{ id, ts, tick, day, time, kind, raw_kind, importance, text, archived? }]`.
+Newest first: `[{ id, ts, tick, day, time, kind, raw_kind, importance, text, archived?, influence_id? }]`.
+`influence_id` marks a memory added through the [influence API](influence-api.md): the rumour a
+villager was told, or a nudged thought.
 
 - `limit`: default 50, max 500.
 - `kind`: `observation`, `reflection`, `plan`, `chat` or `note` (comma-separated for several).
@@ -205,8 +210,10 @@ Newest first: `[{ id, ts, tick, day, time, kind, raw_kind, importance, text, arc
 
 ### `GET /api/notes?agent=&since=&limit=100`
 
-Door notes: `[{ id, ts, tick, day, time, from, from_name, to, to_name, house, text, read, status, read_ts?, reply?, reply_ts? }]`.
+Door notes: `[{ id, ts, tick, day, time, from, from_name, to, to_name, house, text, read, status, read_ts?, reply?, reply_ts?, anonymous?, signature? }]`.
 `agent` matches the author or the house owner. `status` is `unread`, `read` or `replied`.
+`anonymous: true` marks a note left through the [influence API](influence-api.md); `from` is
+`player`, and `signature` is the name it was signed with, if any. Villagers only see the signature.
 
 ### `GET /api/events?since=&limit=100&type=&agent=`
 
@@ -263,6 +270,7 @@ The town log, one line per thing that happened:
 | `snooping`           | The player went into a house while the owners were out.                    |
 | `ride`               | A villager boarded a zoo ride.                                             |
 | `purchase`           | A villager bought food (ice cream, a burger or a veggie burger).           |
+| `influence`          | An influence API call was accepted; `data.influenceId`, `data.endpoint`.   |
 
 `type` and `agent` filter (`type` takes a comma-separated list; an unknown type is a `400`, a known
 type with no entries is `200 []`). `limit` max 1000. `seq` increases by one per entry. The log keeps
@@ -309,9 +317,13 @@ recipient_name?, text }]`. `kind` is `note`, `letter`, `notice`, `rumor` or `rep
   "tokens_per_second": null,
   "last_reply_ms": 0,
   "by_task": { "plan.day": { "done": 10, "failed": 0, "avgLatencyMs": 0 } },
-  "plans_pending": 0
+  "plans_pending": 0,
+  "influence": { "limit": 6, "usedToday": 2, "resetsAtTick": 1440 }
 }
 ```
+
+`influence` is the [influence API](influence-api.md) day budget (`limit` 0 means no limit,
+`resetsAtTick` is the next 00:00), or `null` when that API is off.
 
 `calls` counts finished model calls (successful plus failed). `queue_len` is the number of requests
 waiting. `plans_pending` is the number of residents whose day plan for the current game day is not
